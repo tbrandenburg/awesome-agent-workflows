@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 
-workflow = Path(__file__).resolve().parents[1] / "workflows/issue-resolution-v2.yml"
+workflow = Path(__file__).resolve().parents[1] / "workflows/issue-resolution-skillified.yml"
 # Extract the gate exactly as Dagu writes it; keep the DAG self-contained.
 source = workflow.read_text(encoding="utf-8").split(
     '      cat > "$STATE/pr-gate.py" <<\'PY\'\n', 1
