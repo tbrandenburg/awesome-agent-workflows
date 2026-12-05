@@ -551,14 +551,30 @@ steps:
                   return save("blocked", "PR changed, is not open, or is a draft")
               checks = info["statusCheckRollup"]
               if checks is None:
-                  # Null is not a successful empty result.
-                  time.sleep(15)
-                  continue
+                  # GitHub may represent an absent rollup as null. Treat this
+                  # as a candidate only; the two REST queries and grace period
+                  # below must independently confirm no registered checks.
+                  checks = []
               if not isinstance(checks, list):
                   return save("blocked", "Unexpected GitHub check response")
-              pending, failed = check_states(checks)
-              report.update(check_count=len(checks), pending=pending, failed=failed)
-              if checks:
+              # REST is also checked for non-empty rollups: a check omitted
+              # by GraphQL must not permit a false-green result.
+              runs = command("gh", "api", "--paginate",
+                             f"repos/{repo}/commits/{head}/check-runs?per_page=100&filter=latest",
+                             "--jq", ".check_runs[] | {name,status,conclusion}")
+              status_rows = command("gh", "api", "--paginate",
+                                    f"repos/{repo}/commits/{head}/status?per_page=100",
+                                    "--jq", ".statuses[] | {context,state}")
+              rest_checks = [json.loads(row) for row in (runs + "\n" + status_rows).splitlines()
+                             if row.strip()]
+              for row in rest_checks:
+                  for key in ("status", "conclusion", "state"):
+                      if isinstance(row.get(key), str):
+                          row[key] = row[key].upper()
+              pending, failed = check_states(checks + rest_checks)
+              report.update(check_count=len(checks), rest_check_count=len(rest_checks),
+                            pending=sorted(set(pending)), failed=sorted(set(failed)))
+              if checks or rest_checks:
                   (state / "ci-seen").touch()
                   empty_since = None
 
@@ -575,16 +591,9 @@ steps:
               if failed:
                   return save("repair", "Failed CI checks", ci="failed")
 
-              if not checks:
-                  # Check both REST sources on the exact commit. An error,
-                  # delayed rollup, or disappearing CI cannot count as no CI.
-                  runs = command("gh", "api", "--paginate",
-                                 f"repos/{repo}/commits/{head}/check-runs?per_page=100",
-                                 "--jq", ".check_runs[].id")
-                  statuses = int(command("gh", "api", f"repos/{repo}/commits/{head}/status",
-                                         "--jq", ".total_count"))
-                  if runs or statuses:
-                      (state / "ci-seen").touch()
+              if not checks and not rest_checks:
+                  # Empty responses from all sources are required; previously
+                  # observed CI cannot disappear and become a no-CI success.
                   if (state / "ci-seen").exists():
                       empty_since = None
                       time.sleep(15)
@@ -610,7 +619,7 @@ steps:
                   empty_since = None
                   time.sleep(15)
                   continue
-              return save("ready", "Mergeable; CI green" if checks else
+              return save("ready", "Mergeable; CI green" if ci == "green" else
                           "Mergeable; no checks registered after grace period", ci=ci)
           return save("blocked", "Timed out waiting for checks or mergeability", ci="unknown")
 
