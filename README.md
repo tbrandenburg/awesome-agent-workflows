@@ -49,14 +49,14 @@ make run WORKFLOW=workflows/latest-issue-resolution.yml DAGU_FLAGS='--params rep
 target repository into the per-run Dagu directory, uses Dagu's native
 `git.worktree.add` to create a separate sibling Git worktree on a unique issue
 branch from the repository's default branch, and
-runs all four OpenCode stages (plan, implement, validate, review/repair) in that
+runs all five OpenCode stages (plan, implement, validate, CI repair and review/repair) in that
 worktree. Dagu downloads the selected pinned upstream skill directories into
 the worktree's `.opencode/skills` and excludes them from Git. It selects model
 tiers using `select-model-tiers.yml` and opens a PR after independent validation.
 Start the workflow by file path so its sibling selector can be found.
 Local Markdown reports remain the agent handoffs; the workflow publishes copies
-as GitHub comments using `--body-file` with the existing plan, implementation
-and review markers and a new `<!-- issue-resolution:validation -->` marker.
+as GitHub comments using `--body-file` with the existing plan, implementation,
+CI and review markers and a new `<!-- issue-resolution:validation -->` marker.
 Each comment identifies its run branch; validation and review comments include
 the corresponding HEAD. Reports must exclude secrets and private host details.
 
@@ -71,6 +71,7 @@ Per-stage parameters override the defaults:
 | Plan | `plan_tier` (balanced) | `plan_skills` (`piv:piv-plan-implementation`) |
 | Implement | `implement_tier` (economy) | `implement_skills` (`piv:piv-implement,superpowers:test-driven-development`) |
 | Validate | `validate_tier` (balanced) | `validate_skills` (`piv:piv-validate,superpowers:verification-before-completion`) |
+| CI repair | `ci_tier` (balanced) | `ci_skills` (`sentry:iterate-pr,superpowers:systematic-debugging`) |
 | Review/repair | `review_tier` (premium) | `review_skills` (`piv:piv-review-pr,superpowers:verification-before-completion`) |
 
 ```sh
@@ -82,21 +83,35 @@ assigns no skills. The operator-controlled `skill_sources` JSON parameter maps
 each source alias to a GitHub `repo`, full commit SHA `ref`, and relative skill
 directory `path`. Review upstream content before approving a source or revision;
 pinning makes downloads repeatable but does not establish trust. The built-in
-registry pins Cole Medin's PIV skills and Superpowers. OpenCode prompts explicitly
+registry pins Cole Medin's PIV skills, Superpowers and Sentry's iterate-pr. OpenCode prompts explicitly
 request assigned skills; this is not a permission allowlist.
 
+Dagu owns the CI repair loop (`repeat_policy`, at most three agent executions),
+with a separate deterministic readiness gate after the loop so exhaustion fails.
+A green, mergeable PR skips the repair agent. Pending CI is polled for up to
+10 minutes per gate invocation, not treated as a code failure. Failed checks,
+merge conflicts and a required base update are repairable. The gate checks the
+exact remote HEAD, the PR rollup, paginated REST check runs and commit statuses.
+When all three sources report no checks for two minutes and no CI was previously
+observed during the run, record `no-checks` rather than claiming green CI. Even
+then GitHub must report MERGEABLE and CLEAN. API errors, unknown states, human
+approval gates and unresolved failures block progress. A new review repair
+invalidates previous attestations and triggers fresh CI and review; Dagu bounds
+this loop to three executions as well.
+
 The default `auto_merge=false` leaves the reviewed PR open. Set
-`auto_merge=true` to request squash merge only after reported CI checks pass,
-GitHub reports a clean merge state and the reviewed and validated HEAD matches
-the remote PR. No-CI repositories and merge queues are not supported by this
-conservative auto-merge path. Successful runs verify the exact remote PR head,
+`auto_merge=true` to request squash merge only after the same live readiness
+checks pass and the reviewed and validated HEAD matches the remote PR. Merge
+queues are not supported by this conservative path. Successful runs verify the exact remote PR head,
 remove their local worktree with `git.worktree.remove`, and remove the disposable
 clone and downloaded upstream copies. An open PR keeps its remote branch;
 a merged PR's remaining branch is deleted only with a lease against the verified
 HEAD. Failed runs preserve their local checkout
 and evidence under the run directory, subject to Dagu retention.
 
-Requires Python 3.9+, Git, jq, gh and authenticated OpenCode providers. The
+Requires Python 3.9+, Git, jq, gh and authenticated OpenCode providers.
+Sentry's bundled scripts additionally use `uv`; the skill documents a `gh`
+CLI fallback. The DAG's deterministic gate does not require `uv`. The
 selector currently probes all three tiers. Validation and review SHA files are
 agent attestations, not a substitute for independent CI. A worktree isolates
 Git changes, not credentials or host access: use a trusted target repository,
@@ -104,8 +119,8 @@ reviewed skill revisions, restricted credentials and an isolated runner. The
 workflow is experimental until validated with Dagu 2.25.1 and exercised on a
 controlled issue; do not enable auto-merge until that succeeds. Existing linked
 open PRs are rejected rather than overwritten; this version does not yet support
-resuming them or guarantee same-issue exclusion across concurrent runs. The
-review/repair attempt limit is prompt-enforced.
+resuming them or guarantee same-issue exclusion across concurrent runs. Dagu enforces both iteration limits; prompts restrict each agent to one repair
+batch per execution. Worktree isolation is not a security sandbox.
 
 
 `multi-repo-prompt` runs any prompt in a fresh worktree of each listed repo, up to
