@@ -16,16 +16,19 @@ steps:
           "economy": [
               "github-copilot/gpt-6-luna",
               "openai/gpt-6-luna",
+              "github-copilot/claude-haiku-5.5",
               "openrouter/openai/gpt-6-luna",
           ],
           "balanced": [
               "github-copilot/gpt-6.2-sol",
               "openai/gpt-6.2-sol",
+              "github-copilot/claude-sonnet-5.5",
               "openrouter/openai/gpt-6.2-sol",
           ],
           "premium": [
               "github-copilot/gpt-6.2-sol",
               "openai/gpt-6.2-sol",
+              "github-copilot/claude-sonnet-5.5",
               "openrouter/openai/gpt-6.2-sol",
           ],
       }
