@@ -24,6 +24,21 @@ params:
 retry_policy:
   limit: 0
 
+handler_on:
+  failure:
+    run: |
+      set -eu
+      STATE="$DAG_RUN_WORK_DIR/evidence"
+      mkdir -p "$STATE"
+      REASON="Dagu step failed; inspect run logs"
+      if [ -s "$STATE/ci-state.json" ]; then
+        REASON="$(jq -r 'if .result == "ready" then "Dagu step failed after readiness; inspect run logs" else .reason end' "$STATE/ci-state.json")"
+      fi
+      PR="$(cat "$STATE/pr-url" 2>/dev/null || true)"
+      jq -n --arg outcome blocked --arg reason "$REASON" --arg pr "$PR" \
+        '{outcome:$outcome,reason:$reason,pr:$pr}' > "$STATE/outcome.json"
+      cat "$STATE/outcome.json"
+
 steps:
   - id: select_models
     depends: [prepare]
@@ -269,7 +284,9 @@ steps:
     run: |
       set -eu
       rm -rf -- "$RUN_ROOT/repo" "$RUN_ROOT/upstream"
-      cat "$RUN_ROOT/evidence/result.json"
+      jq '{outcome:(if .state == "MERGED" then "merged" else "delivered" end),pr:.url,head:.headRefOid}' \
+        "$RUN_ROOT/evidence/result.json" > "$RUN_ROOT/evidence/outcome.json"
+      cat "$RUN_ROOT/evidence/outcome.json"
 
 ---
 name: resolve-piv-worktree
@@ -539,8 +556,12 @@ steps:
           if command("git", "branch", "--show-current") != branch or command(
                   "git", "status", "--porcelain"):
               return save("blocked", "Wrong branch or dirty worktree")
+          report.update(head=head)
+          if (state / "repair-blocked.md").is_file():
+              return save("blocked", "Repair agent reported an external or unresolved blocker; see repair-blocked.md")
           deadline = time.monotonic() + 600
           empty_since = None
+          empty_base = None
           while time.monotonic() < deadline:
               info = snapshot(pr)
               report.update(head=head, base_head=info["baseRefOid"],
@@ -598,6 +619,22 @@ steps:
                       empty_since = None
                       time.sleep(15)
                       continue
+                  # Missing checks despite active Actions workflows is not
+                  # reliable evidence of absent CI (even if trigger filters
+                  # could explain it). Fail closed rather than guessing.
+                  active = command("gh", "api", "--paginate",
+                                   f"repos/{repo}/actions/workflows?per_page=100",
+                                   "--jq", '.workflows[] | select(.state == "active") | .id')
+                  if empty_base != info["baseRefOid"]:
+                      empty_since = None
+                      empty_base = info["baseRefOid"]
+                  if active:
+                      if empty_since is None:
+                          empty_since = time.monotonic()
+                      if time.monotonic() - empty_since >= 120:
+                          return save("blocked", "Active Actions workflows but no checks registered", ci="unknown")
+                      time.sleep(15)
+                      continue
                   # Reuse a completed grace period only for the same head/base.
                   if previous.get("ci") != "no-checks" or previous.get("head") != head or \
                           previous.get("base_head") != info["baseRefOid"]:
@@ -629,9 +666,28 @@ steps:
       except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
           # API/auth/network errors are not evidence of an empty check set.
           result = save("blocked", f"Readiness query failed ({type(error).__name__})")
-      if sys.argv[1] == "observe" and result in {"ready", "repair"}:
+      mode = sys.argv[1]
+      if mode == "observe" and result in {"ready", "repair"}:
           print(result)
           sys.exit(0)
+      # A terminal blocker ends repetition, not the workflow. The following
+      # deterministic verification step rejects anything other than ready.
+      if mode in {"settled", "review"} and result == "blocked":
+          sys.exit(0)
+      if mode == "review":
+          head = report.get("head")
+          if head != previous.get("head"):
+              # The reviewing session changed code; require a new session
+              # even if it prematurely wrote approval for the new commit.
+              for name in ("reviewed.sha", "validated.sha"):
+                  (state / name).unlink(missing_ok=True)
+              sys.exit(1)
+          if result == "ready":
+              def matches(name):
+                  path = state / name
+                  return path.is_file() and path.read_text().strip() == head
+              sys.exit(0 if matches("reviewed.sha") and matches("validated.sha")
+                       and (state / "review.md").is_file() else 1)
       sys.exit(0 if result == "ready" else 1)
       PY
       python3 "$STATE/pr-gate.py" observe
@@ -666,10 +722,17 @@ steps:
         Never modify the gate, its observations or review/validation attestations.
 
         ## Instructions
-        Diagnose root causes using logs and local reproduction. Fix one batch
-        of actionable failures or conflicts; merge the current base normally
-        if needed, without force-pushing. Run relevant local regression tests,
-        commit intended changes and push only this branch.
+        Diagnose root causes using logs and local reproduction. Distinguish
+        failures introduced by this PR from inherited base-branch failures,
+        transient infrastructure problems and missing prerequisites.
+        Fix one batch of introduced failures or conflicts; merge the current
+        base normally if needed, without force-pushing. For a confirmed
+        transient failure, rerun the affected check once instead of editing
+        code. If inherited failure, missing credentials or an unresolved
+        external blocker prevents progress, write a sanitized reason to
+        repair-blocked.md in the state directory and stop. Never mask it.
+        Run relevant local regression tests, commit intended changes and
+        push only this branch.
         Never weaken tests, disable CI, bypass protections, modify unrelated
         issues/PRs, or merge the PR. Pending checks are Dagu's responsibility.
 
@@ -679,7 +742,7 @@ steps:
         Return after one repair attempt; Dagu independently checks the PR.
     repeat_policy:
       repeat: until
-      condition: 'python3 "${params.state_dir}/pr-gate.py" ready'
+      condition: 'python3 "${params.state_dir}/pr-gate.py" settled'
       limit: 3
       interval_sec: 5
 
@@ -687,7 +750,10 @@ steps:
     depends: [resolve_ci_errors]
     timeout_sec: 900
     # Explicit guard also fails the run if the repeat limit is exhausted.
-    run: python3 "$STATE/pr-gate.py" ready
+    run: |
+      set -eu
+      test "$(jq -er .result "$STATE/ci-state.json")" = ready
+      python3 "$STATE/pr-gate.py" ready
 
   - id: publish_ci
     depends: [verify_ci]
@@ -729,13 +795,18 @@ steps:
         Read ${params.state_dir}/ci-state.json before acting. Stop without edits
         if the gate is blocked. If the gate says repair, load the CI skills
         (${params.ci_skills}) and perform one focused CI/conflict repair.
+        Distinguish introduced failures from inherited or infrastructure
+        failures. Rerun a confirmed transient failure once; for external
+        blockers write a sanitized repair-blocked.md and stop.
         Otherwise review the diff and fix only actionable blocking findings.
         Make at most one repair batch in this session; commit and push fixes
         only to this branch. Never weaken tests or disable CI.
         If you change HEAD, return without writing attestations; Dagu will
-        recheck CI and start a fresh review session. On an unchanged,
-        ready HEAD, independently rerun automated and real-system E2E tests
+        invalidate earlier attestations, recheck CI and start a fresh review
+        session. Approve only a ready HEAD that you did not modify in this
+        session. Independently rerun automated and real-system E2E tests
         (including any changes made by the CI agent) and review the final diff.
+        A terminal blocker must be recorded in repair-blocked.md, not approved.
         Never stage downloaded skills, disclose secrets or modify the gate.
         ## Output
         Record findings, severity, code references, blocking status, validation
@@ -747,10 +818,7 @@ steps:
         branches, bypass protections, or modify other issues or PRs.
     repeat_policy:
       repeat: until
-      condition: >-
-        python3 "${params.state_dir}/pr-gate.py" ready &&
-        test "$(cat "${params.state_dir}/reviewed.sha")" = "$(git rev-parse HEAD)" &&
-        test "$(cat "${params.state_dir}/validated.sha")" = "$(git rev-parse HEAD)"
+      condition: 'python3 "${params.state_dir}/pr-gate.py" review'
       limit: 3
       interval_sec: 5
 
@@ -758,6 +826,7 @@ steps:
     depends: [review_and_repair]
     run: |
       set -eu
+      test "$(jq -er .result "$STATE/ci-state.json")" = ready
       test -s "$STATE/review.md"
       test "$(cat "$STATE/reviewed.sha")" = "$(git rev-parse HEAD)"
       test "$(cat "$STATE/validated.sha")" = "$(git rev-parse HEAD)"
