@@ -61,8 +61,16 @@ Each comment identifies its run branch; validation and review comments include
 the corresponding HEAD. Reports must exclude secrets and private host details.
 
 ```sh
-make run WORKFLOW=workflows/issue-resolution-skillified.yml DAGU_FLAGS='--params repo=owner/name issue_id=42'
+make run WORKFLOW=workflows/issue-resolution-skillified.yml DAGU_FLAGS='--params "repo=owner/name issue_id=42"'
 ```
+
+Quote the whole `--params` value; unquoted, Dagu treats the workflow path as a parameter.
+
+A CI gate (the `pr-gate` sub-DAG in the same file) waits up to two hours for the
+PR's checks, runs the CI-repair agent when they fail (up to three rounds) and
+fails the run when the PR is blocked. A repository with active Actions workflows
+but no checks on the PR branch counts as blocked; one without any CI is accepted
+once the PR is clean and mergeable.
 
 Per-stage parameters override the defaults:
 
@@ -75,7 +83,7 @@ Per-stage parameters override the defaults:
 | Review/repair | `review_tier` (premium) | `review_skills` (`piv:piv-review-pr,superpowers:verification-before-completion`) |
 
 ```sh
-make run WORKFLOW=workflows/issue-resolution-skillified.yml DAGU_FLAGS='--params repo=owner/name issue_id=42 plan_tier=premium implement_tier=balanced plan_skills=piv:piv-plan-implementation,superpowers:systematic-debugging'
+make run WORKFLOW=workflows/issue-resolution-skillified.yml DAGU_FLAGS='--params "repo=owner/name issue_id=42 plan_tier=premium implement_tier=balanced plan_skills=piv:piv-plan-implementation,superpowers:systematic-debugging"'
 ```
 
 Skill lists contain comma-separated `source:skill-name` entries; an empty list
