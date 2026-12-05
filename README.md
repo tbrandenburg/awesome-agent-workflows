@@ -92,12 +92,17 @@ A green, mergeable PR skips the repair agent. Pending CI is polled for up to
 10 minutes per gate invocation, not treated as a code failure. Failed checks,
 merge conflicts and a required base update are repairable. The gate checks the
 exact remote HEAD, the PR rollup, paginated REST check runs and commit statuses.
-When all three sources report no checks for two minutes and no CI was previously
-observed during the run, record `no-checks` rather than claiming green CI. Even
-then GitHub must report MERGEABLE and CLEAN. API errors, unknown states, human
-approval gates and unresolved failures block progress. A new review repair
-invalidates previous attestations and triggers fresh CI and review; Dagu bounds
-this loop to three executions as well.
+When all three sources report no checks for two minutes, no CI was previously
+observed during the run, and the repository has no active GitHub Actions
+workflows, record `no-checks` rather than claiming green CI. Even then GitHub
+must report MERGEABLE and CLEAN. Active workflows with missing checks, API
+errors, unknown states, human approval gates and unresolved failures block
+progress. CI agents distinguish introduced failures from inherited failures,
+transient infrastructure issues and missing prerequisites; they report external
+blockers rather than masking them. A new review repair invalidates previous
+attestations and requires a fresh session to approve the unchanged HEAD;
+Dagu bounds this loop to three executions as well. Terminal blockers end
+repetition but fail the post-loop gate.
 
 The default `auto_merge=false` leaves the reviewed PR open. Set
 `auto_merge=true` to request squash merge only after the same live readiness
@@ -107,7 +112,9 @@ remove their local worktree with `git.worktree.remove`, and remove the disposabl
 clone and downloaded upstream copies. An open PR keeps its remote branch;
 a merged PR's remaining branch is deleted only with a lease against the verified
 HEAD. Failed runs preserve their local checkout
-and evidence under the run directory, subject to Dagu retention.
+and evidence under the run directory, subject to Dagu retention. The parent
+records `outcome.json` (delivered, merged or blocked) with the PR URL and
+available reason or head; consult Dagu logs for other failures.
 
 Requires Python 3.9+, Git, jq, gh and authenticated OpenCode providers.
 Sentry's bundled scripts additionally use `uv`; the skill documents a `gh`
@@ -122,6 +129,10 @@ open PRs are rejected rather than overwritten; this version does not yet support
 resuming them or guarantee same-issue exclusion across concurrent runs. Dagu enforces both iteration limits; prompts restrict each agent to one repair
 batch per execution. Worktree isolation is not a security sandbox.
 
+Run the offline readiness-gate tests (also run in GitHub Actions) with
+`python3 -m unittest discover -s tests -v`. These exercise the embedded gate
+using simulated Git/GitHub responses, without inference or repository changes.
+They do not replace a controlled end-to-end run.
 
 `multi-repo-prompt` runs any prompt in a fresh worktree of each listed repo, up to
 two at a time. `repos` holds one `owner/name` per line; each repo is handled by
