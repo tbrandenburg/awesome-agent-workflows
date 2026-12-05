@@ -19,14 +19,14 @@ steps:
               "openrouter/openai/gpt-6-luna",
           ],
           "balanced": [
-              "github-copilot/gpt-6.1-sol",
-              "openai/gpt-6.1-sol",
-              "openrouter/openai/gpt-6.1-sol",
+              "github-copilot/gpt-6.2-sol",
+              "openai/gpt-6.2-sol",
+              "openrouter/openai/gpt-6.2-sol",
           ],
           "premium": [
-              "github-copilot/gpt-6.1-sol",
-              "openai/gpt-6.1-sol",
-              "openrouter/openai/gpt-6.1-sol",
+              "github-copilot/gpt-6.2-sol",
+              "openai/gpt-6.2-sol",
+              "openrouter/openai/gpt-6.2-sol",
           ],
       }
       auth = json.loads(subprocess.check_output(
