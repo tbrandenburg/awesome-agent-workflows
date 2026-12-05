@@ -45,7 +45,7 @@ directory and runs there (both workflows accept `repo`):
 make run WORKFLOW=workflows/latest-issue-resolution.yml DAGU_FLAGS='--params repo=owner/name'
 ```
 
-`issue-resolution-v2` is an experimental, skill-driven alternative. It clones the
+`issue-resolution-skillified` is an experimental, skill-driven alternative. It clones the
 target repository into the per-run Dagu directory, uses Dagu's native
 `git.worktree.add` to create a separate sibling Git worktree on a unique issue
 branch from the repository's default branch, and
@@ -61,7 +61,7 @@ Each comment identifies its run branch; validation and review comments include
 the corresponding HEAD. Reports must exclude secrets and private host details.
 
 ```sh
-make run WORKFLOW=workflows/issue-resolution-v2.yml DAGU_FLAGS='--params repo=owner/name issue_id=42'
+make run WORKFLOW=workflows/issue-resolution-skillified.yml DAGU_FLAGS='--params repo=owner/name issue_id=42'
 ```
 
 Per-stage parameters override the defaults:
@@ -75,7 +75,7 @@ Per-stage parameters override the defaults:
 | Review/repair | `review_tier` (premium) | `review_skills` (`piv:piv-review-pr,superpowers:verification-before-completion`) |
 
 ```sh
-make run WORKFLOW=workflows/issue-resolution-v2.yml DAGU_FLAGS='--params repo=owner/name issue_id=42 plan_tier=premium implement_tier=balanced plan_skills=piv:piv-plan-implementation,superpowers:systematic-debugging'
+make run WORKFLOW=workflows/issue-resolution-skillified.yml DAGU_FLAGS='--params repo=owner/name issue_id=42 plan_tier=premium implement_tier=balanced plan_skills=piv:piv-plan-implementation,superpowers:systematic-debugging'
 ```
 
 Skill lists contain comma-separated `source:skill-name` entries; an empty list
