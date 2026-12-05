@@ -46,13 +46,19 @@ make run WORKFLOW=workflows/latest-issue-resolution.yml DAGU_FLAGS='--params rep
 ```
 
 `issue-resolution-v2` is an experimental, skill-driven alternative. It clones the
-target repository into the per-run Dagu directory, creates a separate sibling
-Git worktree on a unique issue branch from the repository's default branch, and
+target repository into the per-run Dagu directory, uses Dagu's native
+`git.worktree.add` to create a separate sibling Git worktree on a unique issue
+branch from the repository's default branch, and
 runs all four OpenCode stages (plan, implement, validate, review/repair) in that
 worktree. Dagu downloads the selected pinned upstream skill directories into
 the worktree's `.opencode/skills` and excludes them from Git. It selects model
 tiers using `select-model-tiers.yml` and opens a PR after independent validation.
 Start the workflow by file path so its sibling selector can be found.
+Local Markdown reports remain the agent handoffs; the workflow publishes copies
+as GitHub comments using `--body-file` with the existing plan, implementation
+and review markers and a new `<!-- issue-resolution:validation -->` marker.
+Each comment identifies its run branch; validation and review comments include
+the corresponding HEAD. Reports must exclude secrets and private host details.
 
 ```sh
 make run WORKFLOW=workflows/issue-resolution-v2.yml DAGU_FLAGS='--params repo=owner/name issue_id=42'
@@ -83,9 +89,11 @@ The default `auto_merge=false` leaves the reviewed PR open. Set
 `auto_merge=true` to request squash merge only after reported CI checks pass,
 GitHub reports a clean merge state and the reviewed and validated HEAD matches
 the remote PR. No-CI repositories and merge queues are not supported by this
-conservative auto-merge path. Successful runs remove their local worktree,
-branch, clone and downloaded upstream copies; the remote PR branch remains for
-GitHub or the maintainer to clean up. Failed runs preserve their local checkout
+conservative auto-merge path. Successful runs verify the exact remote PR head,
+remove their local worktree with `git.worktree.remove`, and remove the disposable
+clone and downloaded upstream copies. An open PR keeps its remote branch;
+a merged PR's remaining branch is deleted only with a lease against the verified
+HEAD. Failed runs preserve their local checkout
 and evidence under the run directory, subject to Dagu retention.
 
 Requires Python 3.9+, Git, jq, gh and authenticated OpenCode providers. The
@@ -94,7 +102,10 @@ agent attestations, not a substitute for independent CI. A worktree isolates
 Git changes, not credentials or host access: use a trusted target repository,
 reviewed skill revisions, restricted credentials and an isolated runner. The
 workflow is experimental until validated with Dagu 2.25.1 and exercised on a
-controlled issue; do not enable auto-merge until that succeeds.
+controlled issue; do not enable auto-merge until that succeeds. Existing linked
+open PRs are rejected rather than overwritten; this version does not yet support
+resuming them or guarantee same-issue exclusion across concurrent runs. The
+review/repair attempt limit is prompt-enforced.
 
 
 `multi-repo-prompt` runs any prompt in a fresh worktree of each listed repo, up to
