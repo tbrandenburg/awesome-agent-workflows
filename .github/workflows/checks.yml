@@ -34,3 +34,6 @@ jobs:
           make --version
           dagu version
           make validate
+
+      - name: Test issue resolution readiness gate
+        run: python3 -m unittest discover -s tests -v

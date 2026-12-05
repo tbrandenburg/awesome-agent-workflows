@@ -96,3 +96,21 @@ steps:
         type: string
       - name: premium
         type: string
+
+  # Declared step outputs are local to this DAG; export a compact mapping
+  # for parent DAGs using the captured stdout result.
+  - id: export_models
+    depends: [select_models]
+    env:
+      - ECONOMY: ${steps.select_models.outputs.economy}
+      - BALANCED: ${steps.select_models.outputs.balanced}
+      - PREMIUM: ${steps.select_models.outputs.premium}
+    with:
+      shell: python3
+      shell_args: []
+    run: |
+      import json
+      import os
+      print(json.dumps({tier: os.environ[tier.upper()]
+                        for tier in ("economy", "balanced", "premium")}))
+    output: MODEL_TIERS_JSON

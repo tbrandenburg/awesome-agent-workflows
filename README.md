@@ -45,6 +45,95 @@ directory and runs there (both workflows accept `repo`):
 make run WORKFLOW=workflows/latest-issue-resolution.yml DAGU_FLAGS='--params repo=owner/name'
 ```
 
+`issue-resolution-skillified` is an experimental, skill-driven alternative. It clones the
+target repository into the per-run Dagu directory, uses Dagu's native
+`git.worktree.add` to create a separate sibling Git worktree on a unique issue
+branch from the repository's default branch, and
+runs all five OpenCode stages (plan, implement, validate, CI repair and review/repair) in that
+worktree. Dagu downloads the selected pinned upstream skill directories into
+the worktree's `.opencode/skills` and excludes them from Git. It selects model
+tiers using `select-model-tiers.yml` and opens a PR after independent validation.
+Start the workflow by file path so its sibling selector can be found.
+Local Markdown reports remain the agent handoffs; the workflow publishes copies
+as GitHub comments using `--body-file` with the existing plan, implementation,
+CI and review markers and a new `<!-- issue-resolution:validation -->` marker.
+Each comment identifies its run branch; validation and review comments include
+the corresponding HEAD. Reports must exclude secrets and private host details.
+
+```sh
+make run WORKFLOW=workflows/issue-resolution-skillified.yml DAGU_FLAGS='--params repo=owner/name issue_id=42'
+```
+
+Per-stage parameters override the defaults:
+
+| Stage | Tier parameter (default) | Skills parameter (default) |
+| --- | --- | --- |
+| Plan | `plan_tier` (balanced) | `plan_skills` (`piv:piv-plan-implementation`) |
+| Implement | `implement_tier` (economy) | `implement_skills` (`piv:piv-implement,superpowers:test-driven-development`) |
+| Validate | `validate_tier` (balanced) | `validate_skills` (`piv:piv-validate,superpowers:verification-before-completion`) |
+| CI repair | `ci_tier` (balanced) | `ci_skills` (`sentry:iterate-pr,superpowers:systematic-debugging`) |
+| Review/repair | `review_tier` (premium) | `review_skills` (`piv:piv-review-pr,superpowers:verification-before-completion`) |
+
+```sh
+make run WORKFLOW=workflows/issue-resolution-skillified.yml DAGU_FLAGS='--params repo=owner/name issue_id=42 plan_tier=premium implement_tier=balanced plan_skills=piv:piv-plan-implementation,superpowers:systematic-debugging'
+```
+
+Skill lists contain comma-separated `source:skill-name` entries; an empty list
+assigns no skills. The operator-controlled `skill_sources` JSON parameter maps
+each source alias to a GitHub `repo`, full commit SHA `ref`, and relative skill
+directory `path`. Review upstream content before approving a source or revision;
+pinning makes downloads repeatable but does not establish trust. The built-in
+registry pins Cole Medin's PIV skills, Superpowers and Sentry's iterate-pr. OpenCode prompts explicitly
+request assigned skills; this is not a permission allowlist.
+
+Dagu owns the CI repair loop (`repeat_policy`, at most three agent executions),
+with a separate deterministic readiness gate after the loop so exhaustion fails.
+A green, mergeable PR skips the repair agent. Pending CI is polled for up to
+10 minutes per gate invocation, not treated as a code failure. Failed checks,
+merge conflicts and a required base update are repairable. The gate checks the
+exact remote HEAD, the PR rollup, paginated REST check runs and commit statuses.
+When all three sources report no checks for two minutes, no CI was previously
+observed during the run, and the repository has no active GitHub Actions
+workflows, record `no-checks` rather than claiming green CI. Even then GitHub
+must report MERGEABLE and CLEAN. Active workflows with missing checks, API
+errors, unknown states, human approval gates and unresolved failures block
+progress. CI agents distinguish introduced failures from inherited failures,
+transient infrastructure issues and missing prerequisites; they report external
+blockers rather than masking them. A new review repair invalidates previous
+attestations and requires a fresh session to approve the unchanged HEAD;
+Dagu bounds this loop to three executions as well. Terminal blockers end
+repetition but fail the post-loop gate.
+
+The default `auto_merge=false` leaves the reviewed PR open. Set
+`auto_merge=true` to request squash merge only after the same live readiness
+checks pass and the reviewed and validated HEAD matches the remote PR. Merge
+queues are not supported by this conservative path. Successful runs verify the exact remote PR head,
+remove their local worktree with `git.worktree.remove`, and remove the disposable
+clone and downloaded upstream copies. An open PR keeps its remote branch;
+a merged PR's remaining branch is deleted only with a lease against the verified
+HEAD. Failed runs preserve their local checkout
+and evidence under the run directory, subject to Dagu retention. The parent
+records `outcome.json` (delivered, merged or blocked) with the PR URL and
+available reason or head; consult Dagu logs for other failures.
+
+Requires Python 3.9+, Git, jq, gh and authenticated OpenCode providers.
+Sentry's bundled scripts additionally use `uv`; the skill documents a `gh`
+CLI fallback. The DAG's deterministic gate does not require `uv`. The
+selector currently probes all three tiers. Validation and review SHA files are
+agent attestations, not a substitute for independent CI. A worktree isolates
+Git changes, not credentials or host access: use a trusted target repository,
+reviewed skill revisions, restricted credentials and an isolated runner. The
+workflow is experimental until validated with Dagu 2.25.1 and exercised on a
+controlled issue; do not enable auto-merge until that succeeds. Existing linked
+open PRs are rejected rather than overwritten; this version does not yet support
+resuming them or guarantee same-issue exclusion across concurrent runs. Dagu enforces both iteration limits; prompts restrict each agent to one repair
+batch per execution. Worktree isolation is not a security sandbox.
+
+Run the offline readiness-gate tests (also run in GitHub Actions) with
+`python3 -m unittest discover -s tests -v`. These exercise the embedded gate
+using simulated Git/GitHub responses, without inference or repository changes.
+They do not replace a controlled end-to-end run.
+
 `multi-repo-prompt` runs any prompt in a fresh worktree of each listed repo, up to
 two at a time. `repos` holds one `owner/name` per line; each repo is handled by
 `repo-prompt`, which clones it into `~/.cache/repo-task/<owner>/<name>` if missing,
