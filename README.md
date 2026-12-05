@@ -45,6 +45,58 @@ directory and runs there (both workflows accept `repo`):
 make run WORKFLOW=workflows/latest-issue-resolution.yml DAGU_FLAGS='--params repo=owner/name'
 ```
 
+`issue-resolution-v2` is an experimental, skill-driven alternative. It clones the
+target repository into the per-run Dagu directory, creates a separate sibling
+Git worktree on a unique issue branch from the repository's default branch, and
+runs all four OpenCode stages (plan, implement, validate, review/repair) in that
+worktree. Dagu downloads the selected pinned upstream skill directories into
+the worktree's `.opencode/skills` and excludes them from Git. It selects model
+tiers using `select-model-tiers.yml` and opens a PR after independent validation.
+Start the workflow by file path so its sibling selector can be found.
+
+```sh
+make run WORKFLOW=workflows/issue-resolution-v2.yml DAGU_FLAGS='--params repo=owner/name issue_id=42'
+```
+
+Per-stage parameters override the defaults:
+
+| Stage | Tier parameter (default) | Skills parameter (default) |
+| --- | --- | --- |
+| Plan | `plan_tier` (balanced) | `plan_skills` (`piv:piv-plan-implementation`) |
+| Implement | `implement_tier` (economy) | `implement_skills` (`piv:piv-implement,superpowers:test-driven-development`) |
+| Validate | `validate_tier` (balanced) | `validate_skills` (`piv:piv-validate,superpowers:verification-before-completion`) |
+| Review/repair | `review_tier` (premium) | `review_skills` (`piv:piv-review-pr,superpowers:verification-before-completion`) |
+
+```sh
+make run WORKFLOW=workflows/issue-resolution-v2.yml DAGU_FLAGS='--params repo=owner/name issue_id=42 plan_tier=premium implement_tier=balanced plan_skills=piv:piv-plan-implementation,superpowers:systematic-debugging'
+```
+
+Skill lists contain comma-separated `source:skill-name` entries; an empty list
+assigns no skills. The operator-controlled `skill_sources` JSON parameter maps
+each source alias to a GitHub `repo`, full commit SHA `ref`, and relative skill
+directory `path`. Review upstream content before approving a source or revision;
+pinning makes downloads repeatable but does not establish trust. The built-in
+registry pins Cole Medin's PIV skills and Superpowers. OpenCode prompts explicitly
+request assigned skills; this is not a permission allowlist.
+
+The default `auto_merge=false` leaves the reviewed PR open. Set
+`auto_merge=true` to request squash merge only after reported CI checks pass,
+GitHub reports a clean merge state and the reviewed and validated HEAD matches
+the remote PR. No-CI repositories and merge queues are not supported by this
+conservative auto-merge path. Successful runs remove their local worktree,
+branch, clone and downloaded upstream copies; the remote PR branch remains for
+GitHub or the maintainer to clean up. Failed runs preserve their local checkout
+and evidence under the run directory, subject to Dagu retention.
+
+Requires Python 3.9+, Git, jq, gh and authenticated OpenCode providers. The
+selector currently probes all three tiers. Validation and review SHA files are
+agent attestations, not a substitute for independent CI. A worktree isolates
+Git changes, not credentials or host access: use a trusted target repository,
+reviewed skill revisions, restricted credentials and an isolated runner. The
+workflow is experimental until validated with Dagu 2.25.1 and exercised on a
+controlled issue; do not enable auto-merge until that succeeds.
+
+
 `multi-repo-prompt` runs any prompt in a fresh worktree of each listed repo, up to
 two at a time. `repos` holds one `owner/name` per line; each repo is handled by
 `repo-prompt`, which clones it into `~/.cache/repo-task/<owner>/<name>` if missing,
