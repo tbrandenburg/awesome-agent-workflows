@@ -14,22 +14,19 @@ steps:
 
       tiers = {
           "economy": [
-              "github-copilot/gpt-6-luna",
-              "openai/gpt-6-luna",
               "github-copilot/claude-haiku-5.5",
-              "openrouter/openai/gpt-6-luna",
+              "openai/gpt-6-luna",
+              "openrouter/anthropic/claude-haiku-5.5",
           ],
           "balanced": [
-              "github-copilot/gpt-6.2-sol",
-              "openai/gpt-6.2-sol",
               "github-copilot/claude-sonnet-5.5",
-              "openrouter/openai/gpt-6.2-sol",
+              "openai/gpt-6.2-sol",
+              "openrouter/anthropic/claude-sonnet-5.5",
           ],
           "premium": [
-              "github-copilot/gpt-6.2-sol",
-              "openai/gpt-6.2-sol",
               "github-copilot/claude-sonnet-5.5",
-              "openrouter/openai/gpt-6.2-sol",
+              "openai/gpt-6.2-sol",
+              "openrouter/anthropic/claude-sonnet-5.5",
           ],
       }
       auth = json.loads(subprocess.check_output(
