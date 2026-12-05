@@ -501,7 +501,7 @@ steps:
 
   - id: observe_ci
     depends: [publish]
-    timeout_sec: 900
+    timeout_sec: 7500
     # Keep the gate outside the target checkout. Its exit code, not an
     # agent-written verdict, closes the loop. Never infer no CI from CLI errors.
     run: |
@@ -559,7 +559,7 @@ steps:
           report.update(head=head)
           if (state / "repair-blocked.md").is_file():
               return save("blocked", "Repair agent reported an external or unresolved blocker; see repair-blocked.md")
-          deadline = time.monotonic() + 600
+          deadline = time.monotonic() + 7200
           empty_since = None
           empty_base = None
           while time.monotonic() < deadline:
@@ -748,7 +748,7 @@ steps:
 
   - id: verify_ci
     depends: [resolve_ci_errors]
-    timeout_sec: 900
+    timeout_sec: 7500
     # Explicit guard also fails the run if the repeat limit is exhausted.
     run: |
       set -eu
@@ -772,7 +772,7 @@ steps:
   - id: review_and_repair
     depends: [publish_ci]
     action: harness.run
-    timeout_sec: 7200
+    timeout_sec: 14400
     with:
       model: ${params.review_model}
       prompt: |
@@ -839,7 +839,7 @@ steps:
 
   - id: finish
     depends: [publish_review]
-    timeout_sec: 1800
+    timeout_sec: 7500
     run: |
       set -eu
       PR="$(cat "$STATE/pr-url")"
