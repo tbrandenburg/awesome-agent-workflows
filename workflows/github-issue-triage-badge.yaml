@@ -1,4 +1,4 @@
-description: Poll at most three issues across personal repositories; operational triage once, technical triage repeatedly
+description: Poll up to three operational and three recurring technical triage issues across personal repositories
 
 schedule: "0 * * * *"
 overlap_policy: skip
@@ -9,9 +9,9 @@ params:
   properties:
     count:
       type: integer
-      description: Maximum issues across both triage stages per run
+      description: Maximum issues per triage stage per run
       default: 3
-      minimum: 2
+      minimum: 1
       maximum: 3
 
 steps:
@@ -35,34 +35,29 @@ steps:
 
       WAITING=$(gh search issues --owner "$OWNER" --state open --archived=false \
         --label needs-info --updated "<=$CUTOFF" --sort updated --order asc \
-        --limit 1 --json url --jq 'map(.url)' -- -label:triaged)
+        --limit 3 --json url --jq 'map(.url)' -- -label:triaged)
 
       PENDING=$(gh search issues --owner "$OWNER" --state open --archived=false \
         --sort created --order asc --limit 10 --json url \
         --jq 'map(.url)' -- -label:triaged -label:needs-info)
 
-      # Technical reviews never treat "triaged" as terminal. Random sampling
-      # revisits issues even if neither the issue nor the repository changed.
+      # Each stage has its own independent cap; completed operational
+      # issues remain eligible for repeated technical reevaluation.
+      OPERATIONAL=$(jq -nc \
+        --argjson waiting "$WAITING" --argjson pending "$PENDING" \
+        --argjson count "${params.count}" '
+          reduce ($waiting + $pending)[] as $url (
+            []; if index($url) then . else . + [$url] end
+          ) | .[:$count]
+        ')
+
       TECH_POOL=$(gh search issues --owner "$OWNER" --state open --archived=false \
         --label triaged --sort updated --order desc --limit 1000 \
         --json url --jq 'map(.url)')
-      TECHNICAL=$(printf '%s\n' "$TECH_POOL" | jq -r '.[]' | shuf -n 3 | jq -R . | jq -s .)
+      TECHNICAL=$(printf '%s\n' "$TECH_POOL" | jq -r '.[]' | shuf -n ${params.count} | jq -R . | jq -s .)
 
-      # Reserve one technical slot and remaining operational slots; fill
-      # unused capacity from the other queue. Never exceed the shared cap.
-      SELECTED=$(jq -nc \
-        --argjson waiting "$WAITING" --argjson pending "$PENDING" \
-        --argjson technical "$TECHNICAL" --argjson count "${params.count}" '
-          def distinct: reduce .[] as $x ([]; if index($x) then . else . + [$x] end);
-          (($waiting + $pending) | distinct | map({kind:"operational",url:.})) as $op |
-          ($technical | distinct | map({kind:"technical",url:.})) as $tech |
-          ($op[:($count-1)] + $tech[:1] + $op[($count-1):] + $tech[1:])[:$count] as $picked |
-          {operational: [$picked[] | select(.kind=="operational") | .url],
-           technical:   [$picked[] | select(.kind=="technical") | .url]}
-        ')
-
-      printf 'operational=%s\n' "$(printf '%s' "$SELECTED" | jq -c '.operational')" >> "$DAGU_OUTPUT_FILE"
-      printf 'technical=%s\n' "$(printf '%s' "$SELECTED" | jq -c '.technical')" >> "$DAGU_OUTPUT_FILE"
+      printf 'operational=%s\n' "$OPERATIONAL" >> "$DAGU_OUTPUT_FILE"
+      printf 'technical=%s\n' "$TECHNICAL" >> "$DAGU_OUTPUT_FILE"
 
     outputs:
       - name: operational
