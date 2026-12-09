@@ -58,7 +58,7 @@ steps:
       TECH_POOL=$(gh search issues --owner "$OWNER" --state open --archived=false \
         --label triaged --sort updated --order desc --limit 1000 \
         --json url --jq 'map(.url)')
-      TECHNICAL=$(printf '%s\n' "$TECH_POOL" | jq -r '.[]' | shuf -n ${params.count} | jq -R . | jq -s .)
+      TECHNICAL=$(printf '%s\n' "$TECH_POOL" | jq -r '.[]' | shuf -n ${params.count} | jq -R . | jq -sc .)
 
       printf 'operational=%s\n' "$OPERATIONAL" >> "$DAGU_OUTPUT_FILE"
       printf 'technical=%s\n' "$TECHNICAL" >> "$DAGU_OUTPUT_FILE"
