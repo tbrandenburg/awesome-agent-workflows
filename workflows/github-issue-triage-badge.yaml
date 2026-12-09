@@ -92,3 +92,40 @@ steps:
     parallel:
       items: ${steps.fetch_issues.outputs.issues}
       max_concurrent: 3
+
+  - id: fetch_technical_issues
+    run: |
+      set -eu
+      OWNER=$(gh api user --jq '.login')
+      TECHNICAL=$(gh search issues \
+        --owner "$OWNER" \
+        --state open \
+        --archived=false \
+        --label triaged \
+        --sort updated \
+        --order desc \
+        --limit 100 \
+        --json url \
+        --jq '.[].url' \
+        | shuf -n 3 | jq -R . | jq -sc .)
+      printf 'technical=%s\n' "$TECHNICAL" >> "$DAGU_OUTPUT_FILE"
+    outputs:
+      - name: technical
+        type: json
+
+  - id: technical_triage
+    depends: fetch_technical_issues
+    preconditions:
+      - condition: ${steps.fetch_technical_issues.outputs.technical}
+        expected: 're:^.{3,}$'
+    continue_on:
+      skipped: true
+      failed: true
+    action: dag.run
+    with:
+      dag: github-issue-technical-triage
+      params:
+        issue_url: ${ITEM}
+    parallel:
+      items: ${steps.fetch_technical_issues.outputs.technical}
+      max_concurrent: 3
