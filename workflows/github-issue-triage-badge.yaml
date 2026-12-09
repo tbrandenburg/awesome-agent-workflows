@@ -97,17 +97,25 @@ steps:
     run: |
       set -eu
       OWNER=$(gh api user --jq '.login')
-      TECHNICAL=$(gh search issues \
-        --owner "$OWNER" \
-        --state open \
-        --archived=false \
-        --label triaged \
-        --sort updated \
-        --order desc \
-        --limit 100 \
-        --json url \
-        --jq '.[].url' \
-        | shuf -n 3 | jq -R . | jq -sc .)
+
+      # An issue without a technical state label has had no technical pass yet.
+      # Those come first (at most 2); remaining slots rotate hourly through all
+      # triaged issues, so every issue is revisited without stored state.
+      FRESH=$(gh search issues --owner "$OWNER" --state open --archived=false \
+        --label triaged --sort created --order asc --limit 2 \
+        --json url --jq 'map(.url)' \
+        -- -label:ready-for-agent -label:ready-for-human -label:needs-info -label:wontfix)
+      ALL=$(gh search issues --owner "$OWNER" --state open --archived=false \
+        --label triaged --sort created --order asc --limit 1000 \
+        --json url --jq 'map(.url)')
+
+      TECHNICAL=$(jq -nc --argjson fresh "$FRESH" --argjson all "$ALL" \
+        --argjson hour "$(( $(date +%s) / 3600 ))" '
+          ($all | length) as $n
+          | ($fresh + [range(0; ([3, $n] | min)) | $all[(($hour * 3) + .) % $n]])
+          | reduce .[] as $url ([]; if any(.[]; . == $url) then . else . + [$url] end)
+          | .[:3]
+        ')
       printf 'technical=%s\n' "$TECHNICAL" >> "$DAGU_OUTPUT_FILE"
     outputs:
       - name: technical
