@@ -88,6 +88,10 @@ steps:
         If the evidence is uncertain, use ready-for-human instead of closing.
 
         OUTCOME
+        For a new or changed outcome, ensure the selected state label exists,
+        apply it, and remove conflicting exact technical state labels.
+        Preserve "triaged" and all unrelated labels. Never change labels
+        or post comments when the outcome and findings are unchanged.
         - ready-for-agent: provide an implementable, durable "Agent Brief"
           with category, summary, current/desired behavior, key behavioral
           interfaces, independently testable acceptance criteria, out of
