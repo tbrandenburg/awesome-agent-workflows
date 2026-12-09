@@ -21,8 +21,8 @@ jobs:
         run: |
           curl --fail --silent --show-error --location --retry 3 --max-time 120 \
             --output dagu.tar.gz \
-            https://github.com/dagucloud/dagu/releases/download/v2.25.1/dagu_2.25.1_linux_amd64.tar.gz
-          echo '3522208284247f9f22a5796221f1594bd40358cf12d32695ff4ee0f1dc058c7f  dagu.tar.gz' | sha256sum --check
+            https://github.com/dagucloud/dagu/releases/download/v2.28.1/dagu_2.28.1_linux_amd64.tar.gz
+          echo 'f7139a4144a5f5c1691f1490096480fca8abc0cf8b45827ac04ab8935a7365de  dagu.tar.gz' | sha256sum --check
           mkdir -p dagu-bin
           tar -xzf dagu.tar.gz -C dagu-bin dagu
           echo "$RUNNER_TEMP/dagu-bin" >> "$GITHUB_PATH"
