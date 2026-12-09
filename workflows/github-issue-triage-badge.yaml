@@ -35,11 +35,15 @@ steps:
 
       WAITING=$(gh search issues --owner "$OWNER" --state open --archived=false \
         --label needs-info --updated "<=$CUTOFF" --sort updated --order asc \
-        --limit 3 --json url --jq 'map(.url)' -- -label:triaged)
+        --limit 1 --json url --jq 'map(.url)' -- -label:triaged)
 
-      PENDING=$(gh search issues --owner "$OWNER" --state open --archived=false \
+      # As before: randomly choose from the oldest ten untriaged issues.
+      # Keep the GitHub request separate so a failed search fails the step.
+      PENDING_POOL=$(gh search issues --owner "$OWNER" --state open --archived=false \
         --sort created --order asc --limit 10 --json url \
         --jq 'map(.url)' -- -label:triaged -label:needs-info)
+      PENDING=$(printf '%s\n' "$PENDING_POOL" |
+        jq -r '.[]' | shuf -n ${params.count} | jq -R . | jq -sc .)
 
       # Each stage has its own independent cap; completed operational
       # issues remain eligible for repeated technical reevaluation.
