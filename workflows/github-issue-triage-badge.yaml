@@ -1,86 +1,79 @@
-description: Pick a batch of untriaged GitHub issues across personal repos (param count, default 3) and triage each via the github-issue-triage sub-DAG
+description: Poll at most three issues across personal repositories; operational triage once, technical triage repeatedly
 
 schedule: "0 * * * *"
+overlap_policy: skip
+timeout_sec: 1800
 
 params:
   type: object
   properties:
     count:
       type: integer
-      description: Number of issues to address per run
+      description: Maximum issues across both triage stages per run
       default: 3
-      minimum: 1
-      maximum: 10
-overlap_policy: skip
-timeout_sec: 1800
+      minimum: 2
+      maximum: 3
 
 steps:
   - id: fetch_issues
     run: |
       set -eu
-
       OWNER=$(gh api user --jq '.login')
 
+      # Operational triage includes expired clarification requests.
       CUTOFF=$(python3 - <<'PY'
       from datetime import datetime, timezone
       from calendar import monthrange
-
       now = datetime.now(timezone.utc)
       index = now.year * 12 + now.month - 4
       year, month0 = divmod(index, 12)
-      month = month0 + 1
-      day = min(now.day, monthrange(year, month)[1])
-
-      print(now.replace(
-          year=year, month=month, day=day
-      ).strftime("%Y-%m-%d"))
+      print(now.replace(year=year, month=month0 + 1,
+                        day=min(now.day, monthrange(year, month0 + 1)[1]))
+            .strftime('%Y-%m-%d'))
       PY
       )
 
-      WAITING=$(gh search issues \
-        --owner "$OWNER" \
-        --state open \
-        --archived=false \
-        --label needs-info \
-        --updated "<=$CUTOFF" \
-        --sort updated \
-        --order asc \
-        --limit 1 \
-        --json url \
-        --jq 'map(.url)' \
-        -- -label:triaged)
+      WAITING=$(gh search issues --owner "$OWNER" --state open --archived=false \
+        --label needs-info --updated "<=$CUTOFF" --sort updated --order asc \
+        --limit 1 --json url --jq 'map(.url)' -- -label:triaged)
 
-      PENDING=$(gh search issues \
-        --owner "$OWNER" \
-        --state open \
-        --archived=false \
-        --sort created \
-        --order asc \
-        --limit 10 \
-        --json url \
-        --jq '.[].url' \
-        -- -label:triaged -label:needs-info \
-        | shuf -n ${params.count} | jq -R . | jq -sc .)
+      PENDING=$(gh search issues --owner "$OWNER" --state open --archived=false \
+        --sort created --order asc --limit 10 --json url \
+        --jq 'map(.url)' -- -label:triaged -label:needs-info)
 
-      ISSUES=$(jq -cn \
-        --argjson waiting "$WAITING" \
-        --argjson pending "$PENDING" '
-          reduce ($waiting + $pending)[] as $url (
-            [];
-            if index($url) then . else . + [$url] end
-          ) | .[:${params.count}]
+      # Technical reviews never treat "triaged" as terminal. Random sampling
+      # revisits issues even if neither the issue nor the repository changed.
+      TECH_POOL=$(gh search issues --owner "$OWNER" --state open --archived=false \
+        --label triaged --sort updated --order desc --limit 1000 \
+        --json url --jq 'map(.url)')
+      TECHNICAL=$(printf '%s\n' "$TECH_POOL" | jq -r '.[]' | shuf -n 3 | jq -R . | jq -s .)
+
+      # Reserve one technical slot and remaining operational slots; fill
+      # unused capacity from the other queue. Never exceed the shared cap.
+      SELECTED=$(jq -nc \
+        --argjson waiting "$WAITING" --argjson pending "$PENDING" \
+        --argjson technical "$TECHNICAL" --argjson count "${params.count}" '
+          def distinct: reduce .[] as $x ([]; if index($x) then . else . + [$x] end);
+          (($waiting + $pending) | distinct | map({kind:"operational",url:.})) as $op |
+          ($technical | distinct | map({kind:"technical",url:.})) as $tech |
+          ($op[:($count-1)] + $tech[:1] + $op[($count-1):] + $tech[1:])[:$count] as $picked |
+          {operational: [$picked[] | select(.kind=="operational") | .url],
+           technical:   [$picked[] | select(.kind=="technical") | .url]}
         ')
 
-      printf 'issues=%s\n' "$ISSUES" >> "$DAGU_OUTPUT_FILE"
+      printf 'operational=%s\n' "$(printf '%s' "$SELECTED" | jq -c '.operational')" >> "$DAGU_OUTPUT_FILE"
+      printf 'technical=%s\n' "$(printf '%s' "$SELECTED" | jq -c '.technical')" >> "$DAGU_OUTPUT_FILE"
 
     outputs:
-      - name: issues
+      - name: operational
+        type: json
+      - name: technical
         type: json
 
-  - id: triage_issues
+  - id: operational_triage
     depends: fetch_issues
     preconditions:
-      - condition: ${steps.fetch_issues.outputs.issues}
+      - condition: ${steps.fetch_issues.outputs.operational}
         expected: 're:^.{3,}$'
     continue_on:
       skipped: true
@@ -90,5 +83,21 @@ steps:
       params:
         issue_url: ${ITEM}
     parallel:
-      items: ${steps.fetch_issues.outputs.issues}
+      items: ${steps.fetch_issues.outputs.operational}
+      max_concurrent: 3
+
+  - id: technical_triage
+    depends: fetch_issues
+    preconditions:
+      - condition: ${steps.fetch_issues.outputs.technical}
+        expected: 're:^.{3,}$'
+    continue_on:
+      skipped: true
+    action: dag.run
+    with:
+      dag: github-issue-technical-triage
+      params:
+        issue_url: ${ITEM}
+    parallel:
+      items: ${steps.fetch_issues.outputs.technical}
       max_concurrent: 3
