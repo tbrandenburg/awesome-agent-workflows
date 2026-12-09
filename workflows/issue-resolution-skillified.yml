@@ -525,10 +525,16 @@ steps:
       condition: '${CI_RESULT}'
       expected: 're:"VERDICT": "ready"'
       limit: 3
-      on_limit: fail
+
+  # Fail explicitly if the bounded CI repair loop exhausted without readiness.
+  - id: require_ci_ready
+    depends: [ci]
+    run: |
+      set -eu
+      jq -e '.result == "ready"' "$STATE/ci-state.json" >/dev/null
 
   - id: publish_ci
-    depends: [ci]
+    depends: [require_ci_ready]
     retry_policy: { limit: 3, interval_sec: 15 }
     run: |
       set -eu
