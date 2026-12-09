@@ -595,48 +595,73 @@ steps:
            related issues and merged PRs. Record each claim as confirmed,
            contradicted or unverified. Never claim a reproduction that was
            only an inspection.
-        4. If essential facts are missing, post a concise comment with what
-           is established and specific questions for @AUTHOR, label
-           needs-info and stop.
-        5. Assess feasibility, affected interfaces, risks, dependencies and
-           testing needs. Keep the complexity label unless the evidence
-           clearly contradicts it.
 
-        KISS / YAGNI GATE (before writing a brief)
-        Check whether the need has disappeared, the functionality already
-        exists, a simpler supported solution solves it, or the request is
-        speculative or adds unjustified ongoing complexity. Complexity alone
-        is never a reason to reject; never dismiss a valid bug this way.
-        Close ONLY on positive evidence that the need is gone: the requested
-        behavior already exists, a merged change or duplicate supersedes it,
-        a project decision rules it out, or the proposal is speculative and
-        adds unjustified ongoing complexity. Then apply wontfix and close
-        as not planned with one courteous @AUTHOR comment citing that
-        evidence (gh issue close ISSUE_URL --reason 'not planned'
-        --comment ...).
-        An unverified, unreproduced or under-specified report is NOT such
-        evidence: never close a bug or problem report merely because its
-        claim could not be confirmed; use ready-for-human instead.
-        Never close, and always use ready-for-human for: anything touching
-        security, vulnerabilities, secrets, credentials or data loss; issues
-        labeled or described as critical, urgent or security; an active
-        linked PR or ongoing work; explicitly protected issues. If in doubt,
-        use ready-for-human.
+        DECISION (fixed procedure; answer every item strictly yes or no, each
+        backed by evidence you inspected; never invent other outcomes)
+        When unsure: P=yes, I=yes, N=no, every R=no.
+        P Protected: it touches security, vulnerabilities, secrets,
+          credentials, authorization or permissions, or data loss/migration;
+          is described or labeled critical, urgent or security; has an active
+          linked PR or ongoing work; or is explicitly protected.
+        I Informed: the problem and desired behavior are clear without
+          asking the author; no essential fact is missing.
+        N Need gone: positive evidence that the need has disappeared: the
+          requested behavior already exists, a merged change or duplicate
+          supersedes it, a project decision rules it out, or it is a
+          speculative addition with unjustified ongoing complexity. A report
+          that could not be reproduced or verified is NOT such evidence, and
+          complexity alone never is.
+        R1 Bounded: the change stays within one component or feature area,
+          without a cross-cutting redesign.
+        R2 Specified: the desired behavior is stated or directly inferable;
+          no open product or design choice remains.
+        R3 Testable: acceptance criteria can be checked by automated tests or
+          a concrete command.
+        R4 Confirmed: you confirmed the current behavior or gap by reading
+          the code, not only from the issue text.
+        R5 Self-contained: no new external dependency or unverified CLI/API
+          contract, credential source, permission policy or breaking public
+          API.
+
+        Take the first rule that matches:
+        1. P=yes: ready-for-human. Never close.
+        2. I=no: needs-info.
+        3. N=yes: wontfix and close.
+        4. R1..R5 all yes: ready-for-agent.
+        5. Otherwise: ready-for-human, naming each failed R as the human
+           decision needed.
+        Keep the complexity label unless the evidence clearly contradicts it.
 
         OUTCOME
-        Apply the selected label and post ONE comment:
-        - ready-for-agent: an implementable, durable "Agent Brief" with
+        Apply the chosen label and post ONE comment:
+        - ready-for-agent / ready-for-human: a durable "Agent Brief" with
           category, summary, current and desired behavior, key behavioral
           interfaces, independently testable acceptance criteria, out of
-          scope, evidence and constraints. Prefer contracts to file paths
-          or line numbers. No full implementation plan.
-        - ready-for-human: the same brief structure, plus the human
-          decision, external access, manual validation or uncertainty that
-          prevents safe autonomous implementation.
-        - needs-info: established facts and the smallest set of actionable
-          questions; no generic "need more info".
-        - wontfix: only under the gate above, and closes the issue.
-        Prefix the comment with:
+          scope and evidence. Prefer contracts to file paths or line numbers.
+          No implementation plan.
+        - needs-info: established facts and the smallest set of specific
+          questions for @AUTHOR; no generic "need more info".
+        - wontfix: one courteous @AUTHOR comment citing the evidence, posted
+          with gh issue close ISSUE_URL --reason 'not planned' --comment ...
+        Prefix every comment with:
         > *This was generated by AI during triage.*
+        End every comment with one plain last line (not inside a quote or
+        code block) in exactly this format. Always answer P, I and N with
+        yes or no. Write R1..R5 only when P=no, I=yes and N=no; otherwise
+        write - for each of them:
+        Scorecard: P=<yes|no> I=<yes|no> N=<yes|no> R1=<yes|no|-> R2=<yes|no|-> R3=<yes|no|-> R4=<yes|no|-> R5=<yes|no|-> -> <label>
         Never modify another issue, repository files or out-of-scope docs.
-        Summarize URL, verified evidence, decision and the changes made.
+        Summarize URL, scorecard, evidence and the changes made.
+
+  - id: verify_technical
+    depends: [technical_triage]
+    run: |
+      set -eu
+      # Fail visibly if technical triage silently did nothing (e.g. GitHub
+      # unreachable): an open triaged issue must carry a state label.
+      gh issue view "${params.issue_url}" --json state,labels --jq '
+        [.labels[].name] as $l
+        | if .state != "OPEN" or ($l | index("triaged") | not)
+             or ($l | any(. == "ready-for-agent" or . == "ready-for-human"
+                          or . == "needs-info" or . == "wontfix"))
+          then "complete" else "incomplete" end' | grep -qx complete
