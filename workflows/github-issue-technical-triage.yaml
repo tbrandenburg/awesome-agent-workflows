@@ -79,6 +79,9 @@ steps:
         speculative or creates unjustified ongoing complexity. Search for
         evidence and relevant project decisions. Complexity alone is never
         a reason to reject; do not dismiss a valid bug under KISS/YAGNI.
+        Never auto-close security/critical work, an issue with an active
+        linked PR or ongoing work, or an explicitly protected issue.
+        Escalate those cases to ready-for-human instead.
         If clearly obsolete, redundant, out of scope or unjustified:
         - Ensure "wontfix" exists and apply it.
         - Mention @AUTHOR in one courteous, evidence-based comment explaining
