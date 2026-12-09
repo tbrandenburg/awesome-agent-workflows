@@ -84,10 +84,11 @@ steps:
         Escalate those cases to ready-for-human instead.
         If clearly obsolete, redundant, out of scope or unjustified:
         - Ensure "wontfix" exists and apply it.
-        - Mention @AUTHOR in one courteous, evidence-based comment explaining
-          the present alternative or why the change is not worth maintaining.
-        - Close with gh issue close ISSUE_URL --reason 'not planned'
-          (include the comment in that operation). Stop.
+        - Mention @AUTHOR in one courteous, evidence-based comment recommending
+          closure and explaining the present alternative or why the change
+          is not worth maintaining.
+        - Do NOT close the issue; leave it open for a human to confirm.
+          Stop.
         If the evidence is uncertain, use ready-for-human instead of closing.
 
         OUTCOME

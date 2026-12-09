@@ -243,9 +243,7 @@ steps:
         - Uncertain activity or status
 
         If exempt: do not close it, remove nothing,
-        ensure "triaged" exists and apply it, then stop.
-        This makes the exemption terminal for operational
-        triage; technical triage may still reevaluate it.
+        leave it unchanged and stop.
 
         ========================================
         8. CLOSE AS STALE (NEEDS-INFO EXPIRY ONLY)
