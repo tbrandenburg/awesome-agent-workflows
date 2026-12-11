@@ -660,11 +660,16 @@ steps:
     depends: [technical_triage]
     run: |
       set -eu
-      # Fail visibly if technical triage silently did nothing (e.g. GitHub
-      # unreachable): an open triaged issue must carry a state label.
-      gh issue view "${params.issue_url}" --json state,labels --jq '
+      # An open triaged issue must carry a technical state label. If technical
+      # triage silently did nothing (e.g. tool failure), remove "triaged" so
+      # the next scheduled run picks the issue up again, and fail visibly.
+      RESULT=$(gh issue view "${params.issue_url}" --json state,labels --jq '
         [.labels[].name] as $l
         | if .state != "OPEN" or ($l | index("triaged") | not)
              or ($l | any(. == "ready-for-agent" or . == "ready-for-human"
                           or . == "needs-info" or . == "wontfix"))
-          then "complete" else "incomplete" end' | grep -qx complete
+          then "complete" else "incomplete" end')
+      [ "$RESULT" = complete ] && exit 0
+      gh issue edit "${params.issue_url}" --remove-label triaged
+      echo "Technical triage incomplete; removed triaged to retry next run" >&2
+      exit 1
