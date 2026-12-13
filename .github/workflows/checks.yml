@@ -37,3 +37,37 @@ jobs:
 
       - name: Test issue resolution readiness gate
         run: python3 -m unittest discover -s tests -v
+
+  windows-model-selector:
+    name: Model selector (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Dagu
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          Invoke-WebRequest -Uri https://github.com/dagucloud/dagu/releases/download/v2.28.1/dagu_2.28.1_windows_amd64.zip -OutFile dagu.zip
+          $expected = 'e4ac2444f8c3ef9486d2f2e26fe9e0cf88b20d25ce545180d2a3f98cfe515eb4'
+          if ((Get-FileHash dagu.zip -Algorithm SHA256).Hash -ne $expected) {
+            throw 'Dagu archive checksum mismatch'
+          }
+          Expand-Archive dagu.zip -DestinationPath dagu-bin
+          (Resolve-Path dagu-bin).Path | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Validate and test model selector
+        shell: pwsh
+        env:
+          DAGU_HOME: ${{ runner.temp }}/dagu-home
+        run: |
+          dagu version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dagu validate workflows/select-model-tiers.yml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_model_tiers.py -v
+          exit $LASTEXITCODE
