@@ -30,15 +30,16 @@ steps:
     env:
       - MODELS_JSON: ${select.output.models}
     run: |
-      printf '%s\\n' "$MODELS_JSON" > "$MOCK_RESULT_FILE"
+      printf '%s\\n' "$MODELS_JSON" > result
 """
 
 FAKE = """#!/usr/bin/env python3
 import json
-import os
+from pathlib import Path
 import sys
 
-config = json.loads(os.environ["MOCK_CONFIG"])
+root = Path(__file__).resolve().parent
+config = json.loads((root / "mock-config.json").read_text())
 args = sys.argv[1:]
 if args == ["auth", "list", "--format", "json", "--standalone"]:
     print(json.dumps(config["auth"]))
@@ -46,7 +47,7 @@ elif args == ["models", "--standalone"]:
     print("\\n".join(config["catalog"]))
 elif args[:5] == ["run", "--standalone", "--agent", "build", "--auto"]:
     model = args[args.index("--model") + 1]
-    with open(os.environ["MOCK_CALLS"], "a") as calls:
+    with (root / "calls").open("a") as calls:
         calls.write(model + "\\n")
     status, stdout, stderr = config["responses"].get(model, [0, "MODEL_READY", ""])
     print(stdout)
@@ -70,9 +71,8 @@ class ModelTierTests(unittest.TestCase):
             calls = root / "calls"
             result = root / "result"
             env = dict(os.environ, DAGU_HOME=str(root / "dagu-home"),
-                       PATH=str(root) + os.pathsep + os.environ["PATH"],
-                       MOCK_CALLS=str(calls), MOCK_RESULT_FILE=str(result),
-                       MOCK_CONFIG=json.dumps({
+                       PATH=str(root) + os.pathsep + os.environ["PATH"])
+            (root / "mock-config.json").write_text(json.dumps({
                            "auth": auth if auth is not None else [
                                {"id": provider, "connections": [{"type": "credential"}]}
                                for provider in ["github-copilot", "openai"]
@@ -81,7 +81,7 @@ class ModelTierTests(unittest.TestCase):
                            "responses": responses or {},
                        }))
             completed = subprocess.run(
-                ["dagu", "start", str(root / "wrapper.yml")], env=env,
+                ["dagu", "start", "--recursive-output", str(root / "wrapper.yml")], env=env,
                 cwd=root, capture_output=True, text=True, timeout=60,
             )
             logs = completed.stdout + completed.stderr
