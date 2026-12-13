@@ -62,9 +62,9 @@ steps:
   - id: select_models
     depends: [economy, balanced, premium]
     env:
-      - ECONOMY: ${steps.economy.outputs.economy}
-      - BALANCED: ${steps.balanced.outputs.balanced}
-      - PREMIUM: ${steps.premium.outputs.premium}
+      - ECONOMY: ${economy.output.economy}
+      - BALANCED: ${balanced.output.balanced}
+      - PREMIUM: ${premium.output.premium}
     run: |
       set -eu
       printf 'economy=%s\nbalanced=%s\npremium=%s\n' "$ECONOMY" "$BALANCED" "$PREMIUM" >> "$DAGU_OUTPUT_FILE"
