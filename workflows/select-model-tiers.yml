@@ -1,84 +1,73 @@
 description: Select the first authenticated, usable OpenCode model in each tier
 type: graph
 timeout_sec: 1800
+
+# Ordered preferences. Each tier may contain up to 10 comma-separated models.
+consts:
+  economy: github-copilot/claude-haiku-5.5,openai/gpt-6-luna,openrouter/anthropic/claude-haiku-5.5
+  balanced: github-copilot/claude-sonnet-5.5,openai/gpt-6.2-sol,openrouter/anthropic/claude-sonnet-5.5
+  premium: github-copilot/claude-sonnet-5.5,openai/gpt-6.2-sol,openrouter/anthropic/claude-sonnet-5.5
+
 steps:
-  - id: select_models
-    timeout_sec: 1500
-    with:
-      shell: python3
-      shell_args: []
+  - id: discover_auth
+    timeout_sec: 90
     run: |
-      import json
-      import re
-      import subprocess
+      set -eu
+      auth=$(opencode auth list --format json --standalone)
+      printf '%s\n' "$auth" | jq -r '
+        if type != "array" then error("Invalid auth response") else .[] end
+        | select(any(.connections[]; .type == "credential" or .type == "env"))
+        | .id
+      ' > "$DAG_RUN_WORK_DIR/providers"
 
-      tiers = {
-          "economy": [
-              "github-copilot/claude-haiku-5.5",
-              "openai/gpt-6-luna",
-              "openrouter/anthropic/claude-haiku-5.5",
-          ],
-          "balanced": [
-              "github-copilot/claude-sonnet-5.5",
-              "openai/gpt-6.2-sol",
-              "openrouter/anthropic/claude-sonnet-5.5",
-          ],
-          "premium": [
-              "github-copilot/claude-sonnet-5.5",
-              "openai/gpt-6.2-sol",
-              "openrouter/anthropic/claude-sonnet-5.5",
-          ],
-      }
-      auth = json.loads(subprocess.check_output(
-          ["opencode", "auth", "list", "--format", "json", "--standalone"],
-          text=True, timeout=90,
-      ))
-      eligible = {
-          item["id"]
-          for item in auth
-          if any(connection["type"] in ("credential", "env") for connection in item["connections"])
-      }
-      catalog = set(subprocess.check_output(
-          ["opencode", "models", "--standalone"], text=True, timeout=90,
-      ).splitlines())
-      command = ["opencode", "run", "--standalone", "--agent", "build", "--auto"]
-      prompt = "Readiness only: reply exactly MODEL_READY. No tools, files, edits or delegation."
-      auth_error = re.compile(
-          r"authentication|unauthorized|not logged in|api.key.*(?:missing|invalid)|"
-          r"model.*(?:not available|not found|not supported)|access.*denied|"
-          r"insufficient.*quota|credit.*balance|usage limit reached",
-          re.I,
-      )
-      selected = {}
+  - id: discover_models
+    depends: [discover_auth]
+    timeout_sec: 90
+    run: opencode models --standalone > "$DAG_RUN_WORK_DIR/models"
 
-      for tier, candidates in tiers.items():
-          for model in candidates:
-              if model not in catalog or (
-                  model.split("/")[0] not in eligible and model != "opencode/big-pickle"
-              ):
-                  continue
-              result = subprocess.run(
-                  [*command, "--model", model, prompt],
-                  capture_output=True,
-                  text=True,
-                  timeout=120,
-              )
-              if result.returncode == 0 and re.search(
-                  r"(?m)^MODEL_READY\s*$", result.stdout
-              ):
-                  selected[tier] = model
-                  break
-              if not auth_error.search(result.stdout + result.stderr):
-                  raise RuntimeError(
-                      f"Readiness failed for {tier}; refusing silent network/error downgrade"
-                  )
-          if tier not in selected:
-              raise RuntimeError(f"No authenticated usable model for {tier}")
+  - id: economy
+    depends: [discover_models]
+    action: dag.run
+    with:
+      dag: select-tier
+      params:
+        candidates: ${consts.economy}
+        inventory: ${env.DAG_RUN_WORK_DIR}
+    output:
+      economy: {from: stdout, decode: json, select: .outputs.SELECTED_MODEL}
 
-      for tier, model in selected.items():
-          print(f"{tier}={model}")
-          with open(__import__("os").environ["DAGU_OUTPUT_FILE"], "a", encoding="utf-8") as output:
-              output.write(f"{tier}={model}\n")
+  - id: balanced
+    depends: [economy]
+    action: dag.run
+    with:
+      dag: select-tier
+      params:
+        candidates: ${consts.balanced}
+        inventory: ${env.DAG_RUN_WORK_DIR}
+    output:
+      balanced: {from: stdout, decode: json, select: .outputs.SELECTED_MODEL}
+
+  - id: premium
+    depends: [balanced]
+    action: dag.run
+    with:
+      dag: select-tier
+      params:
+        candidates: ${consts.premium}
+        inventory: ${env.DAG_RUN_WORK_DIR}
+    output:
+      premium: {from: stdout, decode: json, select: .outputs.SELECTED_MODEL}
+
+  # Keep the existing named outputs and the JSON contract used by parent DAGs.
+  - id: select_models
+    depends: [economy, balanced, premium]
+    env:
+      - ECONOMY: ${steps.economy.outputs.economy}
+      - BALANCED: ${steps.balanced.outputs.balanced}
+      - PREMIUM: ${steps.premium.outputs.premium}
+    run: |
+      set -eu
+      printf 'economy=%s\nbalanced=%s\npremium=%s\n' "$ECONOMY" "$BALANCED" "$PREMIUM" >> "$DAGU_OUTPUT_FILE"
     outputs:
       - name: economy
         type: string
@@ -87,20 +76,77 @@ steps:
       - name: premium
         type: string
 
-  # Declared step outputs are local to this DAG; export a compact mapping
-  # for parent DAGs using the captured stdout result.
   - id: export_models
     depends: [select_models]
     env:
       - ECONOMY: ${steps.select_models.outputs.economy}
       - BALANCED: ${steps.select_models.outputs.balanced}
       - PREMIUM: ${steps.select_models.outputs.premium}
-    with:
-      shell: python3
-      shell_args: []
     run: |
-      import json
-      import os
-      print(json.dumps({tier: os.environ[tier.upper()]
-                        for tier in ("economy", "balanced", "premium")}))
+      jq -cn --arg economy "$ECONOMY" --arg balanced "$BALANCED" --arg premium "$PREMIUM" \
+        '{economy:$economy,balanced:$balanced,premium:$premium}'
     output: MODEL_TIERS_JSON
+
+---
+name: select-tier
+description: Probe candidates in preference order, stopping on readiness or fatal error
+type: graph
+params:
+  - {name: candidates, type: string, required: true}
+  - {name: inventory, type: string, required: true}
+
+steps:
+  - id: probe
+    timeout_sec: 120
+    env:
+      - CANDIDATES: ${params.candidates}
+      - INVENTORY: ${params.inventory}
+      - INDEX: ${context.step.repeat_index}
+    run: |
+      set -eu
+      verdict="$DAG_RUN_WORK_DIR/verdict"
+      # Default to fatal even if a command fails or the probe times out.
+      printf 'fatal\n' > "$verdict"
+      model=$(printf '%s\n' "$CANDIDATES" | jq -Rr --argjson i "$INDEX" 'split(",") | .[$i] // empty')
+      if [ -z "$model" ]; then
+        echo 'No authenticated usable model in tier' >&2
+        exit 0
+      fi
+      echo "Checking $model"
+      if ! grep -Fxq -- "$model" "$INVENTORY/models" ||
+         { [ "$model" != opencode/big-pickle ] && ! grep -Fxq -- "${model%%/*}" "$INVENTORY/providers"; }; then
+        # A missing inventory is an infrastructure error, not a fallback.
+        test -r "$INVENTORY/models" && test -r "$INVENTORY/providers" || exit 1
+        printf 'fallback\n' > "$verdict"
+        exit 0
+      fi
+
+      # Keep stdout separate: readiness must come from a successful probe.
+      status=0
+      opencode run --standalone --agent build --auto --model "$model" \
+        'Readiness only: reply exactly MODEL_READY. No tools, files, edits or delegation.' \
+        > "$DAG_RUN_WORK_DIR/probe.out" 2> "$DAG_RUN_WORK_DIR/probe.err" || status=$?
+      if [ "$status" -eq 0 ] && grep -Eq '^MODEL_READY[[:space:]]*$' "$DAG_RUN_WORK_DIR/probe.out"; then
+        printf 'ready:%s\n' "$model" > "$verdict"
+      elif [ "$status" -lt 124 ] && grep -Eiq 'authentication|unauthorized|not logged in|api.key.*(missing|invalid)|model.*(not available|not found|not supported)|access.*denied|insufficient.*quota|credit.*balance|usage limit reached' \
+        "$DAG_RUN_WORK_DIR/probe.out" "$DAG_RUN_WORK_DIR/probe.err"; then
+        printf 'fallback\n' > "$verdict"
+      else
+        echo "Unexpected readiness failure for $model; refusing silent downgrade" >&2
+      fi
+    repeat_policy:
+      repeat: until
+      condition: 'test "$(cat "$DAG_RUN_WORK_DIR/verdict")" != fallback'
+      limit: 10
+      on_limit: fail
+
+  - id: verify_selection
+    depends: [probe]
+    run: |
+      set -eu
+      verdict=$(cat "$DAG_RUN_WORK_DIR/verdict")
+      case "$verdict" in
+        ready:?*) printf '%s\n' "${verdict#ready:}" ;;
+        *) echo "No usable model selected ($verdict)" >&2; exit 1 ;;
+      esac
+    output: SELECTED_MODEL
