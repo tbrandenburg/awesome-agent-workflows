@@ -20,7 +20,7 @@ cases:
         fetch_issues:
           stdout:
             matches: 'issues/1[\s\S]*issues/2'
-          triage_issues: succeeded
+        triage_issues: succeeded
   - name: no eligible issues skips triage
     mocks:
       waiting:
