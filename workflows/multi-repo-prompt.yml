@@ -9,14 +9,11 @@ params:
 steps:
   # Dagu does not escape quotes when handing params to a child DAG.
   - id: escaped_prompt
-    action: exec
+    action: js.run
     with:
-      command: sh
-      args:
-        - -c
-        - 'printf %s "$1" | sed "s/[\\\\\"]/\\\\&/g"'
-        - sh
-        - ${params.prompt}
+      input: ${params.prompt}
+      format: text
+      script: return input.replace(/[\\"]/g, character => "\\" + character);
     output: ESCAPED_PROMPT
 
   - id: per_repo

@@ -35,6 +35,32 @@ This is a repository collecting valuable [DAGU](https://docs.dagu.sh) based agen
   `dagu` skill for its current workflow-specific guidance.
 - In case of changes: Do not make it more complicated, but try it simpler and smarter and in a state-of-the-art way - actively pursue elegant solutions instead of highly sophisticated and specific solutions - robustness and reliability through simplicity
 
+## Language and portability policy
+
+- Prefer declarative Dagu YAML for orchestration, dependencies, conditions,
+  loops, retries, sub-DAGs, and outputs. Use native actions for processes,
+  filesystem operations, Git, and other supported operations.
+- Use `action: exec` with an explicit argument array rather than a shell
+  command string when invoking external tools. Treat input values as data,
+  not executable script text.
+- Use Dagu's embedded `js.run` for small, deterministic transformations
+  (JSON, lists, strings, dates). Keep input separate from script text.
+  Do not require Node.js or external JavaScript packages.
+- Avoid introducing Bash, PowerShell, external jq, sed, grep, or new
+  programming languages into production workflows. Prefer native output
+  capture and `outputs.write` to writing output files from scripts.
+- Keep existing complex Python utilities where they are clearer or safer
+  than a rewrite. Python remains supported for tests and validation tools.
+  Platform-specific installation and test fixtures may use other languages
+  when genuinely needed; keep these exceptions isolated and documented.
+- Prefer Dagu's native YAML workflow tests for new declarative behavior,
+  retaining real-runtime integration tests for end-to-end contracts.
+- Run validation and all applicable tests on Linux and Windows. A passing
+  definition validation alone does not establish runtime portability.
+  Migrate existing shell-heavy workflows incrementally, preserving error
+  handling, cleanup, and side-effect boundaries. Do not copy from legacy
+  workflows without explicit permission.
+
 ## Privacy and repository portability
 
 - Keep tracked documentation and workflows generic. Do not add personal names,
@@ -84,8 +110,8 @@ This is a repository collecting valuable [DAGU](https://docs.dagu.sh) based agen
   wrapper DAG via `${consts.NAME}`. Back up `base.yaml` before editing it.
   `dagu validate` with a different home warns that such a const is unknown;
   validate with `DAGU_HOME=<server home>` or verify through Dagu MCP.
-- Multi-line const values can be passed to child DAGs as params, but not
-  interpolated into command text; use `env:` plus `printenv` for shell steps.
+- Multi-line const values can be passed to child DAGs as params. Pass them
+  as structured action inputs instead of interpolating them into scripts.
 
 ## Multi-repository worktree runs
 

@@ -1,0 +1,40 @@
+dag: ../workflows/github-issue-triage-badge.yaml
+mocks:
+  owner:
+    outputs:
+      login: example
+  triage_issues: {}
+cases:
+  - name: waiting issue takes priority and duplicates are removed
+    params:
+      count: 2
+    mocks:
+      waiting:
+        outputs:
+          WAITING: '[{"url":"https://github.com/owner/project/issues/1"}]'
+      pending:
+        outputs:
+          PENDING: '[{"url":"https://github.com/owner/project/issues/1"},{"url":"https://github.com/owner/project/issues/2"}]'
+    expect:
+      status: succeeded
+      steps:
+        fetch_issues:
+          outputs:
+            ISSUES: |-
+              [
+               "https://github.com/owner/project/issues/1",
+               "https://github.com/owner/project/issues/2"
+              ]
+        triage_issues: succeeded
+  - name: no eligible issues skips triage
+    mocks:
+      waiting:
+        outputs:
+          WAITING: '[]'
+      pending:
+        outputs:
+          PENDING: '[]'
+    expect:
+      status: succeeded
+      steps:
+        triage_issues: skipped

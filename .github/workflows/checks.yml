@@ -61,5 +61,10 @@ jobs:
           ${{ matrix.validate }}
           exit $LASTEXITCODE
 
-      - name: Run all tests
+      - name: Run workflow tests
+        env:
+          DAGU_HOME: ${{ runner.temp }}/dagu-home
+        run: dagu test tests
+
+      - name: Run Python tests
         run: python -m unittest discover -s tests -v

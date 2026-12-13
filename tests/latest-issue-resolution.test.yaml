@@ -1,0 +1,32 @@
+dag: ../workflows/latest-issue-resolution.yml
+mocks:
+  resolve: {}
+cases:
+  - name: forwards the newest issue and explicit repo
+    params:
+      repo: owner/project
+    mocks:
+      list_issues:
+        outputs:
+          ISSUES: '[{"number":42}]'
+    expect:
+      status: succeeded
+      steps:
+        latest_issue:
+          outputs:
+            ISSUE_ID: "42"
+        resolve:
+          called_with:
+            with:
+              params:
+                issue_id: "42"
+                repo: owner/project
+  - name: no open issue fails before resolution
+    mocks:
+      list_issues:
+        outputs:
+          ISSUES: '[]'
+    expect:
+      status: failed
+      steps:
+        latest_issue: failed

@@ -7,15 +7,23 @@ params:
     default: ""  # optional owner/name; empty uses the current directory
 
 steps:
-  - id: latest_issue
+  - id: list_issues
     action: exec
     with:
-      command: sh
-      args:
-        - -c
-        - 'gh issue list ${1:+--repo "$1"} --limit 1 --state open --json number --jq ".[0].number // error(\"No open issue\")"'
-        - sh
-        - ${params.repo}
+      command: gh
+      args: [issue, list, "--repo=${params.repo}", --limit, "1", --state, open, --json, number]
+    output: ISSUES
+
+  - id: latest_issue
+    depends: [list_issues]
+    action: js.run
+    with:
+      input: ${ISSUES}
+      script: |
+        if (!Array.isArray(input) || !Number.isInteger(input[0]?.number)) {
+          throw new Error("No open issue");
+        }
+        return String(input[0].number);
     output: ISSUE_ID
 
   - id: resolve
@@ -24,5 +32,5 @@ steps:
     with:
       dag: issue-resolution.yml
       params:
-        issue_id: ${env.ISSUE_ID}
+        issue_id: ${ISSUE_ID}
         repo: ${params.repo}

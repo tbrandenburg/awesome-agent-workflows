@@ -1,5 +1,5 @@
 description: Pick a batch of untriaged GitHub issues across personal repos (param count, default 3) and triage each via the github-issue-triage sub-DAG
-
+type: graph
 schedule: "0 * * * *"
 
 params:
@@ -15,72 +15,105 @@ overlap_policy: skip
 timeout_sec: 1800
 
 steps:
+  - id: owner
+    action: exec
+    with:
+      command: gh
+      args: [api, user]
+    output:
+      login: {from: stdout, decode: json, select: .login}
+
+  - id: cutoff
+    description: Four calendar months ago in UTC, clamping the day to the target month
+    action: js.run
+    with:
+      script: |
+        const now = new Date();
+        const target = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 4, 1));
+        const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
+        target.setUTCDate(Math.min(now.getUTCDate(), lastDay));
+        return target.toISOString().slice(0, 10);
+    output: CUTOFF
+
+  - id: waiting
+    depends: [owner, cutoff]
+    action: exec
+    with:
+      command: gh
+      args:
+        - search
+        - issues
+        - --owner
+        - ${owner.output.login}
+        - --state
+        - open
+        - --archived=false
+        - --label
+        - needs-info
+        - --updated
+        - "<=${CUTOFF}"
+        - --sort
+        - updated
+        - --order
+        - asc
+        - --limit
+        - "1"
+        - --json
+        - url
+        - --
+        - -label:triaged
+    output: WAITING
+
+  - id: pending
+    depends: [owner]
+    action: exec
+    with:
+      command: gh
+      args:
+        - search
+        - issues
+        - --owner
+        - ${owner.output.login}
+        - --state
+        - open
+        - --archived=false
+        - --sort
+        - created
+        - --order
+        - asc
+        - --limit
+        - "10"
+        - --json
+        - url
+        - --
+        - -label:triaged
+        - -label:needs-info
+    output: PENDING
+
   - id: fetch_issues
-    run: |
-      set -eu
-
-      OWNER=$(gh api user --jq '.login')
-
-      CUTOFF=$(python3 - <<'PY'
-      from datetime import datetime, timezone
-      from calendar import monthrange
-
-      now = datetime.now(timezone.utc)
-      index = now.year * 12 + now.month - 4
-      year, month0 = divmod(index, 12)
-      month = month0 + 1
-      day = min(now.day, monthrange(year, month)[1])
-
-      print(now.replace(
-          year=year, month=month, day=day
-      ).strftime("%Y-%m-%d"))
-      PY
-      )
-
-      WAITING=$(gh search issues \
-        --owner "$OWNER" \
-        --state open \
-        --archived=false \
-        --label needs-info \
-        --updated "<=$CUTOFF" \
-        --sort updated \
-        --order asc \
-        --limit 1 \
-        --json url \
-        --jq 'map(.url)' \
-        -- -label:triaged)
-
-      PENDING=$(gh search issues \
-        --owner "$OWNER" \
-        --state open \
-        --archived=false \
-        --sort created \
-        --order asc \
-        --limit 10 \
-        --json url \
-        --jq '.[].url' \
-        -- -label:triaged -label:needs-info \
-        | shuf -n ${params.count} | jq -R . | jq -sc .)
-
-      ISSUES=$(jq -cn \
-        --argjson waiting "$WAITING" \
-        --argjson pending "$PENDING" '
-          reduce ($waiting + $pending)[] as $url (
-            [];
-            if index($url) then . else . + [$url] end
-          ) | .[:${params.count}]
-        ')
-
-      printf 'issues=%s\n' "$ISSUES" >> "$DAGU_OUTPUT_FILE"
-
-    outputs:
-      - name: issues
-        type: json
+    depends: [waiting, pending]
+    action: js.run
+    with:
+      input:
+        waiting: ${WAITING}
+        pending: ${PENDING}
+        count: ${params.count}
+      script: |
+        const waiting = JSON.parse(input.waiting).map(issue => issue.url);
+        const pending = JSON.parse(input.pending).map(issue => issue.url);
+        // Fisher-Yates: sample the oldest ten without replacement.
+        for (let i = pending.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [pending[i], pending[j]] = [pending[j], pending[i]];
+        }
+        return [...new Set([...waiting, ...pending.slice(0, Number(input.count))])]
+          .slice(0, Number(input.count));
+    output: ISSUES
 
   - id: triage_issues
-    depends: fetch_issues
+    depends: [fetch_issues]
     preconditions:
-      - condition: ${steps.fetch_issues.outputs.issues}
+      - condition: ${ISSUES}
         expected: 're:^.{3,}$'
     continue_on:
       skipped: true
@@ -90,5 +123,5 @@ steps:
       params:
         issue_url: ${ITEM}
     parallel:
-      items: ${steps.fetch_issues.outputs.issues}
+      items: ${ISSUES}
       max_concurrent: 3
