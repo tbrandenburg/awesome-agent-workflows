@@ -38,6 +38,7 @@ FAKE = """#!/usr/bin/env python3
 import json
 from pathlib import Path
 import sys
+import time
 
 root = Path(__file__).resolve().parent
 config = json.loads((root / "mock-config.json").read_text())
@@ -52,7 +53,8 @@ elif args[:5] == ["run", "--standalone", "--agent", "build", "--auto"]:
         calls.write(model + "\\n")
     status, stdout, stderr = config["responses"].get(model, [0, "MODEL_READY", ""])
     print(stdout)
-    print(stderr, file=sys.stderr)
+    print(stderr, file=sys.stderr, flush=True)
+    time.sleep(config.get("delays", {}).get(model, 0))
     sys.exit(status)
 else:
     sys.exit("Unexpected OpenCode invocation: " + repr(args))
@@ -97,10 +99,14 @@ class ModelTierTests(unittest.TestCase):
             subprocess.run(["go", "build", "-o", str(cls.launcher), str(source)],
                            check=True, timeout=120, env=dict(os.environ, GOTOOLCHAIN="local"))
 
-    def run_selector(self, *, auth=None, catalog=None, responses=None):
+    def run_selector(self, *, auth=None, catalog=None, responses=None, delays=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            shutil.copyfile(WORKFLOW, root / WORKFLOW.name)
+            source = WORKFLOW.read_text(encoding="utf-8")
+            if delays:
+                # Shorten the actual probe deadline for a fast real timeout test.
+                source = source.replace("timeout_sec: 120", "timeout_sec: 3")
+            (root / WORKFLOW.name).write_text(source, encoding="utf-8")
             (root / "wrapper.yml").write_text(WRAPPER.replace("__RESULT__", json.dumps(str(root / "result"))))
             if os.name == "nt":
                 shutil.copyfile(self.launcher, root / "opencode.exe")
@@ -120,6 +126,7 @@ class ModelTierTests(unittest.TestCase):
                            ],
                            "catalog": catalog if catalog is not None else CATALOG,
                            "responses": responses or {},
+                           "delays": delays or {},
                        }))
             completed = subprocess.run(
                 ["dagu", "start", "--recursive-output", str(root / "wrapper.yml")], env=env,
@@ -172,6 +179,13 @@ class ModelTierTests(unittest.TestCase):
     def test_timeout_exit_is_fatal(self):
         code, selected, probes, logs = self.run_selector(
             responses={ECONOMY: [124, "", "authentication error"]})
+        self.assertNotEqual(code, 0, logs)
+        self.assertIsNone(selected)
+        self.assertEqual(probes, [ECONOMY], logs)
+
+    def test_actual_timeout_is_fatal(self):
+        code, selected, probes, logs = self.run_selector(
+            responses={ECONOMY: [1, "", "authentication error"]}, delays={ECONOMY: 10})
         self.assertNotEqual(code, 0, logs)
         self.assertIsNone(selected)
         self.assertEqual(probes, [ECONOMY], logs)

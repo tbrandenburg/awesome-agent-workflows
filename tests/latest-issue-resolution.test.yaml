@@ -29,3 +29,20 @@ cases:
       status: failed
       steps:
         latest_issue: failed
+  - name: empty repository uses the current repository
+    mocks:
+      list_issues:
+        stdout: '[{"number":17}]'
+    expect:
+      status: succeeded
+      steps:
+        list_issues:
+          called_with:
+            with:
+              args: [issue, list, "--repo=", --limit, "1", --state, open, --json, number]
+        resolve:
+          called_with:
+            with:
+              params:
+                issue_id: "17"
+                repo: ""

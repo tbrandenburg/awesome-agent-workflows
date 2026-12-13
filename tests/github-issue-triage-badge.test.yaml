@@ -2,8 +2,7 @@ dag: ../workflows/github-issue-triage-badge.yaml
 real: [cutoff, fetch_issues]
 mocks:
   owner:
-    outputs:
-      login: example
+    stdout: example
   triage_issues: {}
 cases:
   - name: waiting issue takes priority and duplicates are removed
@@ -18,8 +17,8 @@ cases:
       status: succeeded
       steps:
         fetch_issues:
-          stdout:
-            matches: '^\s*\[\s*"https://github.com/owner/project/issues/1"\s*,\s*"https://github.com/owner/project/issues/2"\s*\]\s*$'
+          outputs:
+            issues: ["https://github.com/owner/project/issues/1", "https://github.com/owner/project/issues/2"]
         triage_issues: succeeded
   - name: no eligible issues skips triage
     mocks:

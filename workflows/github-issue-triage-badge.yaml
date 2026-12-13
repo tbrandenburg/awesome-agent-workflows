@@ -19,9 +19,8 @@ steps:
     action: exec
     with:
       command: gh
-      args: [api, user]
-    output:
-      login: {from: stdout, decode: json, select: .login}
+      args: [api, user, --jq, .login]
+    output: OWNER
 
   - id: cutoff
     description: Three calendar months ago in UTC, preserving the previous effective cutoff
@@ -44,7 +43,7 @@ steps:
         - search
         - issues
         - --owner
-        - ${owner.output.login}
+        - ${OWNER}
         - --state
         - open
         - --archived=false
@@ -73,7 +72,7 @@ steps:
         - search
         - issues
         - --owner
-        - ${owner.output.login}
+        - ${OWNER}
         - --state
         - open
         - --archived=false
@@ -106,14 +105,22 @@ steps:
           const j = Math.floor(Math.random() * (i + 1));
           [pending[i], pending[j]] = [pending[j], pending[i]];
         }
-        return [...new Set([...waiting, ...pending.slice(0, Number(input.count))])]
+        const issues = [...new Set([...waiting, ...pending.slice(0, Number(input.count))])]
           .slice(0, Number(input.count));
-    output: ISSUES
+        return JSON.stringify({issues});
+    output_schema:
+      type: object
+      required: [issues]
+      additionalProperties: false
+      properties:
+        issues:
+          type: array
+          items: {type: string}
 
   - id: triage_issues
     depends: [fetch_issues]
     preconditions:
-      - condition: ${ISSUES}
+      - condition: ${steps.fetch_issues.outputs.issues}
         expected: 're:^.{3,}$'
     continue_on:
       skipped: true
@@ -123,5 +130,5 @@ steps:
       params:
         issue_url: ${ITEM}
     parallel:
-      items: ${ISSUES}
+      items: ${steps.fetch_issues.outputs.issues}
       max_concurrent: 3
