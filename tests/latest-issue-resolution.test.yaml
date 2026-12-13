@@ -1,4 +1,5 @@
 dag: ../workflows/latest-issue-resolution.yml
+real: [latest_issue]
 mocks:
   resolve: {}
 cases:
@@ -7,14 +8,13 @@ cases:
       repo: owner/project
     mocks:
       list_issues:
-        outputs:
-          ISSUES: '[{"number":42}]'
+        stdout: '[{"number":42}]'
     expect:
       status: succeeded
       steps:
         latest_issue:
-          outputs:
-            ISSUE_ID: "42"
+          stdout:
+            matches: "^42\\s*$"
         resolve:
           called_with:
             with:
@@ -24,8 +24,7 @@ cases:
   - name: no open issue fails before resolution
     mocks:
       list_issues:
-        outputs:
-          ISSUES: '[]'
+        stdout: '[]'
     expect:
       status: failed
       steps:

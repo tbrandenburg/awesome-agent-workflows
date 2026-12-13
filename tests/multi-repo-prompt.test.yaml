@@ -1,4 +1,5 @@
 dag: ../workflows/multi-repo-prompt.yml
+real: [escaped_prompt]
 mocks:
   per_repo: {}
 cases:
@@ -10,5 +11,5 @@ cases:
       status: succeeded
       steps:
         escaped_prompt:
-          outputs:
-            ESCAPED_PROMPT: 'Check \"quoted\" and C:\\path'
+          stdout:
+            contains: 'Check \"quoted\" and C:\\path'
