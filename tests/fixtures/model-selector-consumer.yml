@@ -1,0 +1,14 @@
+type: graph
+steps:
+  - id: select
+    action: dag.run
+    with:
+      dag: select-model-tiers.yml
+    output:
+      models: {from: stdout, decode: json, select: .outputs.MODEL_TIERS_JSON}
+  - id: verify
+    depends: [select]
+    action: file.write
+    with:
+      path: __RESULT__
+      content: ${select.output.models}

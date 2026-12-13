@@ -129,8 +129,21 @@ This is a repository collecting valuable [DAGU](https://docs.dagu.sh) based agen
 
 ## Testing
 
-For workflow tests, use `tbrandenburg/playground` for temporary issues or pull
-requests and clean them up after testing.
+Use native Dagu tests (`dagu test tests/`) as the default. Keep test cases
+in `tests/*.test.yaml` referencing the canonical workflow file; mock external
+actions and child DAGs explicitly. Run pure transformations for real and
+assert resolved calls, outputs, failure paths and skipped steps. Do not use
+catch-all mocks to hide newly introduced external actions.
+
+Keep integration tests for real nested sub-DAG execution, exact parameter
+round trips, CLI execution and actual deadlines that native mocks cannot
+establish. Store reusable fixture workflows and synthetic command responses
+under `tests/fixtures/`; stage them in isolated temporary directories. Do
+not modify the production workflow to accommodate tests. Run both native and
+integration suites on Linux and Windows.
+
+For live smoke tests, use `tbrandenburg/playground` for temporary issues or
+pull requests and clean them up after testing.
 Before running billable inference perform DAGU validation and, where supported,
 a workflow-specific dry-run.
 
