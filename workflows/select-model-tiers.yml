@@ -2,7 +2,7 @@ description: Select the first authenticated, usable OpenCode model in each tier
 type: graph
 timeout_sec: 1800
 
-# Ordered preferences. Each tier may contain up to 10 comma-separated models.
+# Candidate order is preference order. Keep at most ten models per tier.
 consts:
   - economy: 'github-copilot/claude-haiku-5.5,openai/gpt-6-luna,openrouter/anthropic/claude-haiku-5.5'
   - balanced: 'github-copilot/claude-sonnet-5.5,openai/gpt-6.2-sol,openrouter/anthropic/claude-sonnet-5.5'
@@ -10,31 +10,55 @@ consts:
 
 steps:
   - id: discover_auth
+    action: exec
     timeout_sec: 90
-    run: |
-      set -eu
-      auth=$(opencode auth list --format json --standalone)
-      printf '%s\n' "$auth" | jq -r '
-        if type != "array" then error("Invalid auth response") else .[] end
-        | select(any(.connections[]; .type == "credential" or .type == "env"))
-        | .id
-      ' > "$DAG_RUN_WORK_DIR/providers"
+    with:
+      command: opencode
+      args: [auth, list, --format, json, --standalone]
+    output: AUTH
 
   - id: discover_models
-    depends: [discover_auth]
+    action: exec
     timeout_sec: 90
-    run: opencode models --standalone > "$DAG_RUN_WORK_DIR/models"
+    with:
+      command: opencode
+      args: [models, --standalone]
+    output: CATALOG
+
+  - id: eligible_candidates
+    depends: [discover_auth, discover_models]
+    action: js.run
+    with:
+      input:
+        auth: ${AUTH}
+        catalog: ${CATALOG}
+        economy: ${consts.economy}
+        balanced: ${consts.balanced}
+        premium: ${consts.premium}
+      script: |
+        const providers = JSON.parse(input.auth)
+          .filter(p => p.connections.some(c => ["credential", "env"].includes(c.type)))
+          .map(p => p.id);
+        const catalog = input.catalog.split(/\r?\n/);
+        const eligible = model => catalog.includes(model) &&
+          (providers.includes(model.split("/")[0]) || model === "opencode/big-pickle");
+        const candidates = tier => input[tier].split(",").filter(eligible).join(",") || "none";
+        return {
+          economy: candidates("economy"),
+          balanced: candidates("balanced"),
+          premium: candidates("premium")
+        };
+    output: ELIGIBLE
 
   - id: economy
-    depends: [discover_models]
+    depends: [eligible_candidates]
     action: dag.run
     with:
       dag: select-tier
       params:
-        candidates: ${consts.economy}
-        inventory: ${env.DAG_RUN_WORK_DIR}
+        candidates: ${eligible_candidates.output.economy}
     output:
-      economy: {from: stdout, decode: json, select: .outputs.SELECTED_MODEL}
+      model: {from: stdout, decode: json, select: .outputs.SELECTED_MODEL}
 
   - id: balanced
     depends: [economy]
@@ -42,10 +66,9 @@ steps:
     with:
       dag: select-tier
       params:
-        candidates: ${consts.balanced}
-        inventory: ${env.DAG_RUN_WORK_DIR}
+        candidates: ${eligible_candidates.output.balanced}
     output:
-      balanced: {from: stdout, decode: json, select: .outputs.SELECTED_MODEL}
+      model: {from: stdout, decode: json, select: .outputs.SELECTED_MODEL}
 
   - id: premium
     depends: [balanced]
@@ -53,100 +76,126 @@ steps:
     with:
       dag: select-tier
       params:
-        candidates: ${consts.premium}
-        inventory: ${env.DAG_RUN_WORK_DIR}
+        candidates: ${eligible_candidates.output.premium}
     output:
-      premium: {from: stdout, decode: json, select: .outputs.SELECTED_MODEL}
+      model: {from: stdout, decode: json, select: .outputs.SELECTED_MODEL}
 
-  # Keep the existing named outputs and the JSON contract used by parent DAGs.
   - id: select_models
     depends: [economy, balanced, premium]
-    env:
-      - ECONOMY: ${economy.output.economy}
-      - BALANCED: ${balanced.output.balanced}
-      - PREMIUM: ${premium.output.premium}
-    run: |
-      set -eu
-      printf 'economy=%s\nbalanced=%s\npremium=%s\n' "$ECONOMY" "$BALANCED" "$PREMIUM" >> "$DAGU_OUTPUT_FILE"
-    outputs:
-      - name: economy
-        type: string
-      - name: balanced
-        type: string
-      - name: premium
-        type: string
+    action: outputs.write
+    with:
+      values:
+        economy: ${economy.output.model}
+        balanced: ${balanced.output.model}
+        premium: ${premium.output.model}
 
   - id: export_models
     depends: [select_models]
-    env:
-      - ECONOMY: ${steps.select_models.outputs.economy}
-      - BALANCED: ${steps.select_models.outputs.balanced}
-      - PREMIUM: ${steps.select_models.outputs.premium}
-    run: |
-      jq -cn --arg economy "$ECONOMY" --arg balanced "$BALANCED" --arg premium "$PREMIUM" \
-        '{economy:$economy,balanced:$balanced,premium:$premium}'
+    action: js.run
+    with:
+      input:
+        economy: ${steps.select_models.outputs.economy}
+        balanced: ${steps.select_models.outputs.balanced}
+        premium: ${steps.select_models.outputs.premium}
+      script: return JSON.stringify(input);
     output: MODEL_TIERS_JSON
 
 ---
 name: select-tier
-description: Probe candidates in preference order, stopping on readiness or fatal error
+description: Try eligible candidates in order until one is ready
 type: graph
 params:
   - {name: candidates, type: string, required: true}
-  - {name: inventory, type: string, required: true}
 
 steps:
-  - id: probe
-    timeout_sec: 120
-    env:
-      - CANDIDATES: ${params.candidates}
-      - INVENTORY: ${params.inventory}
-      - INDEX: ${context.step.repeat_index}
-    run: |
-      set -eu
-      verdict="$DAG_RUN_WORK_DIR/verdict"
-      # Default to fatal even if a command fails or the probe times out.
-      printf 'fatal\n' > "$verdict"
-      model=$(printf '%s\n' "$CANDIDATES" | jq -Rr --argjson i "$INDEX" 'split(",") | .[$i] // empty')
-      if [ -z "$model" ]; then
-        echo 'No authenticated usable model in tier' >&2
-        exit 0
-      fi
-      echo "Checking $model"
-      if ! grep -Fxq -- "$model" "$INVENTORY/models" ||
-         { [ "$model" != opencode/big-pickle ] && ! grep -Fxq -- "${model%%/*}" "$INVENTORY/providers"; }; then
-        # A missing inventory is an infrastructure error, not a fallback.
-        test -r "$INVENTORY/models" && test -r "$INVENTORY/providers" || exit 1
-        printf 'fallback\n' > "$verdict"
-        exit 0
-      fi
-
-      # Keep stdout separate: readiness must come from a successful probe.
-      status=0
-      opencode run --standalone --agent build --auto --model "$model" \
-        'Readiness only: reply exactly MODEL_READY. No tools, files, edits or delegation.' \
-        > "$DAG_RUN_WORK_DIR/probe.out" 2> "$DAG_RUN_WORK_DIR/probe.err" || status=$?
-      if [ "$status" -eq 0 ] && grep -Eq '^MODEL_READY[[:space:]]*$' "$DAG_RUN_WORK_DIR/probe.out"; then
-        printf 'ready:%s\n' "$model" > "$verdict"
-      elif [ "$status" -lt 124 ] && grep -Eiq 'authentication|unauthorized|not logged in|api.key.*(missing|invalid)|model.*(not available|not found|not supported)|access.*denied|insufficient.*quota|credit.*balance|usage limit reached' \
-        "$DAG_RUN_WORK_DIR/probe.out" "$DAG_RUN_WORK_DIR/probe.err"; then
-        printf 'fallback\n' > "$verdict"
-      else
-        echo "Unexpected readiness failure for $model; refusing silent downgrade" >&2
-      fi
+  - id: try_candidate
+    action: dag.run
+    with:
+      dag: probe-candidate
+      params:
+        candidates: ${params.candidates}
+        index: ${context.step.repeat_index}
+    output: RESULT
     repeat_policy:
       repeat: until
-      condition: 'test "$(cat "$DAG_RUN_WORK_DIR/verdict")" != fallback'
+      condition: '${RESULT}'
+      expected: 're:"VERDICT":\s*"ready"'
       limit: 10
       on_limit: fail
 
-  - id: verify_selection
-    depends: [probe]
-    run: |
-      set -eu
-      verdict=$(cat "$DAG_RUN_WORK_DIR/verdict")
-      case "$verdict" in
-        ready:?*) printf '%s\n' "${verdict#ready:}" ;;
-        *) echo "No usable model selected ($verdict)" >&2; exit 1 ;;
-      esac
+  - id: selected_model
+    depends: [try_candidate]
+    action: js.run
+    with:
+      input: ${RESULT}
+      script: return input.outputs.MODEL;
     output: SELECTED_MODEL
+
+---
+name: probe-candidate
+description: Check one model, allowing only known provider errors to fall back
+type: graph
+params:
+  - {name: candidates, type: string, required: true}
+  - {name: index, type: string, required: true}
+
+steps:
+  - id: choose_model
+    action: js.run
+    with:
+      input:
+        candidates: ${params.candidates}
+        index: ${params.index}
+      script: |
+        const model = input.candidates.split(",")[Number(input.index)];
+        if (!model || model === "none") throw new Error("No usable model selected");
+        return model;
+    output: MODEL
+
+  - id: probe
+    depends: [choose_model]
+    action: exec
+    timeout_sec: 120
+    with:
+      command: opencode
+      args:
+        - run
+        - --standalone
+        - --agent
+        - build
+        - --auto
+        - --model
+        - ${MODEL}
+        - 'Readiness only: reply exactly MODEL_READY. No tools, files, edits or delegation.'
+    output: RESPONSE
+    continue_on:
+      failure: true
+      mark_success: true
+
+  - id: read_diagnostics
+    depends: [probe]
+    action: js.run
+    with:
+      input_file: ${probe.stderr}
+      format: text
+      script: return input;
+    output: DIAGNOSTICS
+
+  - id: classify
+    depends: [read_diagnostics]
+    action: js.run
+    with:
+      input:
+        exit_code: ${probe.exit_code}
+        stdout: ${RESPONSE}
+        stderr: ${DIAGNOSTICS}
+      script: |
+        if (String(input.exit_code) === "0" && /^MODEL_READY\s*$/m.test(input.stdout)) {
+          return "ready";
+        }
+        const providerError = /authentication|unauthorized|not logged in|api.key.*(missing|invalid)|model.*(not available|not found|not supported)|access.*denied|insufficient.*quota|credit.*balance|usage limit reached/i;
+        if (Number(input.exit_code) < 124 && providerError.test(input.stdout + "\n" + input.stderr)) {
+          return "fallback";
+        }
+        throw new Error("Unexpected readiness failure; refusing silent downgrade");
+    output: VERDICT
