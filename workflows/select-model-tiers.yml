@@ -4,9 +4,18 @@ timeout_sec: 1800
 
 # Candidate order is preference order. Keep at most ten models per tier.
 consts:
-  - economy: 'github-copilot/claude-haiku-5.5,openai/gpt-6-luna,openrouter/anthropic/claude-haiku-5.5'
-  - balanced: 'github-copilot/claude-sonnet-5.5,openai/gpt-6.2-sol,openrouter/anthropic/claude-sonnet-5.5'
-  - premium: 'github-copilot/claude-sonnet-5.5,openai/gpt-6.2-sol,openrouter/anthropic/claude-sonnet-5.5'
+  - economy: |-
+      github-copilot/claude-haiku-5.5
+      openai/gpt-6-luna
+      openrouter/anthropic/claude-haiku-5.5
+  - balanced: |-
+      github-copilot/claude-sonnet-5.5
+      openai/gpt-6.2-sol
+      openrouter/anthropic/claude-sonnet-5.5
+  - premium: |-
+      github-copilot/claude-sonnet-5.5
+      openai/gpt-6.2-sol
+      openrouter/anthropic/claude-sonnet-5.5
 
 steps:
   - id: discover_auth
@@ -42,7 +51,7 @@ steps:
         const catalog = input.catalog.split(/\r?\n/);
         const eligible = model => catalog.includes(model) &&
           (providers.includes(model.split("/")[0]) || model === "opencode/big-pickle");
-        const candidates = tier => input[tier].split(",").filter(eligible).join(",") || "none";
+        const candidates = tier => input[tier].split(/\r?\n/).map(model => model.trim()).filter(eligible).join(",") || "none";
         return {
           economy: candidates("economy"),
           balanced: candidates("balanced"),
@@ -117,18 +126,22 @@ steps:
         index: ${context.step.repeat_index}
     output: RESULT
     repeat_policy:
-      repeat: until
+      # Repeat only on an explicit fallback. Any other outcome is terminal.
+      repeat: while
       condition: '${RESULT}'
-      expected: 're:"VERDICT":\s*"ready"'
+      expected: 're:"VERDICT":\s*"fallback"'
       limit: 10
-      on_limit: fail
 
   - id: selected_model
     depends: [try_candidate]
     action: js.run
     with:
       input: ${RESULT}
-      script: return input.outputs.MODEL;
+      script: |
+        if (input.status !== "succeeded" || input.outputs.VERDICT !== "ready") {
+          throw new Error("No usable model selected");
+        }
+        return input.outputs.MODEL;
     output: SELECTED_MODEL
 
 ---
