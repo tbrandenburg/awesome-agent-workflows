@@ -1,0 +1,21 @@
+type: graph
+params:
+  - {name: repo, type: string, required: true}
+  - {name: prompt, type: string, required: true}
+  - {name: branch, type: string, required: true}
+steps:
+  - id: received
+    action: js.run
+    with:
+      input:
+        repo: ${params.repo}
+        prompt: ${params.prompt}
+        branch: ${params.branch}
+      script: return JSON.stringify(input);
+    output: RECEIVED
+  - id: save
+    depends: [received]
+    action: file.write
+    with:
+      path: __ROOT__/${params.repo}.json
+      content: ${RECEIVED}

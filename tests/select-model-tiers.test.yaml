@@ -1,0 +1,85 @@
+dag: ../workflows/select-model-tiers.yml
+real: [authenticated_providers, eligible_candidates, select_models, export_models]
+mocks:
+  discover_auth:
+    stdout: '[{"id":"github-copilot","connections":[{"type":"credential"}]},{"id":"openai","connections":[{"type":"env"}]}]'
+  discover_models:
+    stdout: |-
+      github-copilot/claude-haiku-5.5
+      github-copilot/claude-sonnet-5.5
+      openai/gpt-6-luna
+      openai/gpt-6.2-sol
+  economy:
+    outputs: {model: openai/gpt-6-luna}
+  balanced:
+    outputs: {model: github-copilot/claude-sonnet-5.5}
+  premium:
+    outputs: {model: github-copilot/claude-sonnet-5.5}
+cases:
+  - name: unavailable model is omitted without reordering eligible candidates
+    mocks:
+      discover_models:
+        stdout: |-
+          github-copilot/claude-sonnet-5.5
+          openai/gpt-6-luna
+          openai/gpt-6.2-sol
+    expect:
+      status: succeeded
+      steps:
+        discover_auth:
+          called_with:
+            with:
+              command: opencode
+              args: [auth, list, --format, json, --standalone]
+        discover_models:
+          called_with:
+            with:
+              command: opencode
+              args: [models, --standalone]
+        economy:
+          called_with:
+            with:
+              params:
+                candidates: openai/gpt-6-luna
+        balanced:
+          called_with:
+            with:
+              params:
+                candidates: github-copilot/claude-sonnet-5.5,openai/gpt-6.2-sol
+        select_models:
+          outputs:
+            economy: openai/gpt-6-luna
+            balanced: github-copilot/claude-sonnet-5.5
+            premium: github-copilot/claude-sonnet-5.5
+        export_models: succeeded
+  - name: unauthenticated providers are excluded from all tiers
+    mocks:
+      discover_auth:
+        stdout: '[{"id":"openai","connections":[{"type":"env"}]}]'
+      balanced:
+        outputs: {model: openai/gpt-6.2-sol}
+      premium:
+        outputs: {model: openai/gpt-6.2-sol}
+    expect:
+      status: succeeded
+      steps:
+        economy:
+          called_with:
+            with:
+              params:
+                candidates: openai/gpt-6-luna
+        balanced:
+          called_with:
+            with:
+              params:
+                candidates: openai/gpt-6.2-sol
+        premium:
+          called_with:
+            with:
+              params:
+                candidates: openai/gpt-6.2-sol
+        select_models:
+          outputs:
+            economy: openai/gpt-6-luna
+            balanced: openai/gpt-6.2-sol
+            premium: openai/gpt-6.2-sol

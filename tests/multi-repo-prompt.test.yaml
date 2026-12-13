@@ -1,0 +1,15 @@
+dag: ../workflows/multi-repo-prompt.yml
+real: [escaped_prompt]
+mocks:
+  per_repo: {}
+cases:
+  - name: quotes and backslashes are escaped for child parameters
+    params:
+      repos: owner/project
+      prompt: 'Check "quoted" and C:\path'
+    expect:
+      status: succeeded
+      steps:
+        escaped_prompt:
+          stdout:
+            contains: 'Check \"quoted\" and C:\\path'

@@ -1,0 +1,9 @@
+type: graph
+params:
+  - {name: issue_url, type: string, required: true}
+steps:
+  - id: received
+    action: outputs.write
+    with:
+      values:
+        url: ${params.issue_url}

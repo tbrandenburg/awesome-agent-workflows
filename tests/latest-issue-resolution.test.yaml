@@ -1,0 +1,48 @@
+dag: ../workflows/latest-issue-resolution.yml
+real: [latest_issue]
+mocks:
+  resolve: {}
+cases:
+  - name: forwards the newest issue and explicit repo
+    params:
+      repo: owner/project
+    mocks:
+      list_issues:
+        stdout: '[{"number":42}]'
+    expect:
+      status: succeeded
+      steps:
+        latest_issue:
+          stdout:
+            matches: "^42\\s*$"
+        resolve:
+          called_with:
+            with:
+              params:
+                issue_id: "42"
+                repo: owner/project
+  - name: no open issue fails before resolution
+    mocks:
+      list_issues:
+        stdout: '[]'
+    expect:
+      status: failed
+      steps:
+        latest_issue: failed
+  - name: empty repository uses the current repository
+    mocks:
+      list_issues:
+        stdout: '[{"number":17}]'
+    expect:
+      status: succeeded
+      steps:
+        list_issues:
+          called_with:
+            with:
+              args: [issue, list, "--repo=", --limit, "1", --state, open, --json, number]
+        resolve:
+          called_with:
+            with:
+              params:
+                issue_id: "17"
+                repo: ""

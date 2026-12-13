@@ -1,0 +1,19 @@
+dag: github-issue-triage-badge.yaml
+real: [cutoff, fetch_issues, triage_issues]
+mocks:
+  owner:
+    stdout: example
+  waiting:
+    stdout: '[{"url":"https://github.com/owner/project/issues/1"}]'
+  pending:
+    stdout: '[{"url":"https://github.com/owner/project/issues/1"},{"url":"https://github.com/owner/project/issues/2"}]'
+cases:
+  - name: fan out exactly two unique URLs to the actual fixture children
+    params:
+      count: 2
+    expect:
+      status: succeeded
+      steps:
+        triage_issues:
+          stdout:
+            matches: '(?s)"total":\s*2,\s*"succeeded":\s*2,\s*"failed":\s*0.*"url":\s*"https://github.com/owner/project/issues/1".*"url":\s*"https://github.com/owner/project/issues/2"'

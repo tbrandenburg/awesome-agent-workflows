@@ -1,106 +1,237 @@
 description: Select the first authenticated, usable OpenCode model in each tier
 type: graph
 timeout_sec: 1800
+
+# Candidate order is preference order. Keep at most ten models per tier.
+consts:
+  - economy: |-
+      github-copilot/claude-haiku-5.5
+      openai/gpt-6-luna
+      openrouter/anthropic/claude-haiku-5.5
+  - balanced: |-
+      github-copilot/claude-sonnet-5.5
+      openai/gpt-6.2-sol
+      openrouter/anthropic/claude-sonnet-5.5
+  - premium: |-
+      github-copilot/claude-sonnet-5.5
+      openai/gpt-6.2-sol
+      openrouter/anthropic/claude-sonnet-5.5
+
 steps:
-  - id: select_models
-    timeout_sec: 1500
+  - id: discover_auth
+    action: exec
+    timeout_sec: 90
     with:
-      shell: python3
-      shell_args: []
-    run: |
-      import json
-      import re
-      import subprocess
+      command: opencode
+      args: [auth, list, --format, json, --standalone]
 
-      tiers = {
-          "economy": [
-              "github-copilot/claude-haiku-5.5",
-              "openai/gpt-6-luna",
-              "openrouter/anthropic/claude-haiku-5.5",
-          ],
-          "balanced": [
-              "github-copilot/claude-sonnet-5.5",
-              "openai/gpt-6.2-sol",
-              "openrouter/anthropic/claude-sonnet-5.5",
-          ],
-          "premium": [
-              "github-copilot/claude-sonnet-5.5",
-              "openai/gpt-6.2-sol",
-              "openrouter/anthropic/claude-sonnet-5.5",
-          ],
-      }
-      auth = json.loads(subprocess.check_output(
-          ["opencode", "auth", "list", "--format", "json", "--standalone"],
-          text=True, timeout=90,
-      ))
-      eligible = {
-          item["id"]
-          for item in auth
-          if any(connection["type"] in ("credential", "env") for connection in item["connections"])
-      }
-      catalog = set(subprocess.check_output(
-          ["opencode", "models", "--standalone"], text=True, timeout=90,
-      ).splitlines())
-      command = ["opencode", "run", "--standalone", "--agent", "build", "--auto"]
-      prompt = "Readiness only: reply exactly MODEL_READY. No tools, files, edits or delegation."
-      auth_error = re.compile(
-          r"authentication|unauthorized|not logged in|api.key.*(?:missing|invalid)|"
-          r"model.*(?:not available|not found|not supported)|access.*denied|"
-          r"insufficient.*quota|credit.*balance|usage limit reached",
-          re.I,
-      )
-      selected = {}
+  - id: authenticated_providers
+    depends: [discover_auth]
+    action: js.run
+    with:
+      input_file: ${discover_auth.stdout}
+      format: json
+      script: |
+        return input
+          .filter(p => p.connections.some(c => ["credential", "env"].includes(c.type)))
+          .map(p => p.id);
+    output: PROVIDERS
 
-      for tier, candidates in tiers.items():
-          for model in candidates:
-              if model not in catalog or (
-                  model.split("/")[0] not in eligible and model != "opencode/big-pickle"
-              ):
-                  continue
-              result = subprocess.run(
-                  [*command, "--model", model, prompt],
-                  capture_output=True,
-                  text=True,
-                  timeout=120,
-              )
-              if result.returncode == 0 and re.search(
-                  r"(?m)^MODEL_READY\s*$", result.stdout
-              ):
-                  selected[tier] = model
-                  break
-              if not auth_error.search(result.stdout + result.stderr):
-                  raise RuntimeError(
-                      f"Readiness failed for {tier}; refusing silent network/error downgrade"
-                  )
-          if tier not in selected:
-              raise RuntimeError(f"No authenticated usable model for {tier}")
+  - id: discover_models
+    action: exec
+    timeout_sec: 90
+    with:
+      command: opencode
+      args: [models, --standalone]
+    output: CATALOG
 
-      for tier, model in selected.items():
-          print(f"{tier}={model}")
-          with open(__import__("os").environ["DAGU_OUTPUT_FILE"], "a", encoding="utf-8") as output:
-              output.write(f"{tier}={model}\n")
-    outputs:
-      - name: economy
-        type: string
-      - name: balanced
-        type: string
-      - name: premium
-        type: string
+  - id: eligible_candidates
+    depends: [authenticated_providers, discover_models]
+    action: js.run
+    with:
+      input:
+        providers: ${PROVIDERS}
+        catalog: ${CATALOG}
+        economy: ${consts.economy}
+        balanced: ${consts.balanced}
+        premium: ${consts.premium}
+      script: |
+        const providers = JSON.parse(input.providers);
+        const catalog = input.catalog.split(/\r?\n/);
+        const eligible = model => catalog.includes(model) &&
+          (providers.includes(model.split("/")[0]) || model === "opencode/big-pickle");
+        const candidates = tier => input[tier].split(/\r?\n/).map(model => model.trim()).filter(eligible).join(",") || "none";
+        return {
+          economy: candidates("economy"),
+          balanced: candidates("balanced"),
+          premium: candidates("premium")
+        };
+    output: ELIGIBLE
 
-  # Declared step outputs are local to this DAG; export a compact mapping
-  # for parent DAGs using the captured stdout result.
+  - id: economy
+    depends: [eligible_candidates]
+    action: dag.run
+    with:
+      dag: select-tier
+      params:
+        candidates: ${eligible_candidates.output.economy}
+    output:
+      model: {from: stdout, decode: json, select: .outputs.SELECTED_MODEL}
+
+  - id: balanced
+    depends: [economy]
+    action: dag.run
+    with:
+      dag: select-tier
+      params:
+        candidates: ${eligible_candidates.output.balanced}
+    output:
+      model: {from: stdout, decode: json, select: .outputs.SELECTED_MODEL}
+
+  - id: premium
+    depends: [balanced]
+    action: dag.run
+    with:
+      dag: select-tier
+      params:
+        candidates: ${eligible_candidates.output.premium}
+    output:
+      model: {from: stdout, decode: json, select: .outputs.SELECTED_MODEL}
+
+  - id: select_models
+    depends: [economy, balanced, premium]
+    action: outputs.write
+    with:
+      values:
+        economy: ${economy.output.model}
+        balanced: ${balanced.output.model}
+        premium: ${premium.output.model}
+
   - id: export_models
     depends: [select_models]
-    env:
-      - ECONOMY: ${steps.select_models.outputs.economy}
-      - BALANCED: ${steps.select_models.outputs.balanced}
-      - PREMIUM: ${steps.select_models.outputs.premium}
+    action: js.run
     with:
-      shell: python3
-      shell_args: []
-    run: |
-      import json
-      import os
-      print(json.dumps({tier: os.environ[tier.upper()]
-                        for tier in ("economy", "balanced", "premium")}))
+      input:
+        economy: ${steps.select_models.outputs.economy}
+        balanced: ${steps.select_models.outputs.balanced}
+        premium: ${steps.select_models.outputs.premium}
+      script: return JSON.stringify(input);
     output: MODEL_TIERS_JSON
+
+---
+name: select-tier
+description: Try eligible candidates in order until one is ready
+type: graph
+params:
+  - {name: candidates, type: string, required: true}
+
+steps:
+  - id: try_candidate
+    action: dag.run
+    with:
+      dag: probe-candidate
+      params:
+        candidates: ${params.candidates}
+        index: ${context.step.repeat_index}
+    output: RESULT
+    repeat_policy:
+      # Repeat only on an explicit fallback. Any other outcome is terminal.
+      repeat: while
+      condition: '${RESULT}'
+      expected: 're:"VERDICT":\s*"fallback"'
+      limit: 10
+
+  - id: selected_model
+    depends: [try_candidate]
+    action: js.run
+    with:
+      input: ${RESULT}
+      script: |
+        if (input.status !== "succeeded" || input.outputs.VERDICT !== "ready") {
+          throw new Error("No usable model selected");
+        }
+        return input.outputs.MODEL;
+    output: SELECTED_MODEL
+
+---
+name: probe-candidate
+description: Check one model, allowing only known provider errors to fall back
+type: graph
+params:
+  - {name: candidates, type: string, required: true}
+  - {name: index, type: string, required: true}
+
+steps:
+  - id: choose_model
+    action: js.run
+    with:
+      input:
+        candidates: ${params.candidates}
+        index: ${params.index}
+      script: |
+        const model = input.candidates.split(",")[Number(input.index)];
+        if (!model || model === "none") throw new Error("No usable model selected");
+        return model;
+    output: MODEL
+
+  - id: probe
+    depends: [choose_model]
+    action: exec
+    timeout_sec: 120
+    with:
+      command: opencode
+      args:
+        - run
+        - --standalone
+        - --agent
+        - build
+        - --auto
+        - --model
+        - ${MODEL}
+        - 'Readiness only: reply exactly MODEL_READY. No tools, files, edits or delegation.'
+    continue_on:
+      failure: true
+      mark_success: true
+
+  - id: check_response
+    depends: [probe]
+    action: js.run
+    with:
+      input_file: ${probe.stdout}
+      format: text
+      script: |
+        return {
+          ready: /^MODEL_READY\s*$/m.test(input),
+          provider_error: /authentication|unauthorized|not logged in|api.key.*(missing|invalid)|model.*(not available|not found|not supported)|access.*denied|insufficient.*quota|credit.*balance|usage limit reached/i.test(input)
+        };
+    output: RESPONSE
+
+  - id: check_diagnostics
+    depends: [probe]
+    action: js.run
+    with:
+      input_file: ${probe.stderr}
+      format: text
+      script: |
+        return String(/authentication|unauthorized|not logged in|api.key.*(missing|invalid)|model.*(not available|not found|not supported)|access.*denied|insufficient.*quota|credit.*balance|usage limit reached/i.test(input));
+    output: PROVIDER_ERROR
+
+  - id: classify
+    depends: [check_response, check_diagnostics]
+    action: js.run
+    with:
+      input:
+        exit_code: ${probe.exit_code}
+        response: ${RESPONSE}
+        provider_error: ${PROVIDER_ERROR}
+      script: |
+        const response = JSON.parse(input.response);
+        if (String(input.exit_code) === "0" && response.ready) {
+          return "ready";
+        }
+        if (Number(input.exit_code) >= 0 && Number(input.exit_code) < 124 &&
+            (response.provider_error || input.provider_error === "true")) {
+          return "fallback";
+        }
+        throw new Error("Unexpected readiness failure; refusing silent downgrade");
+    output: VERDICT
