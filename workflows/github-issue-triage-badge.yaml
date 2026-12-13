@@ -24,12 +24,12 @@ steps:
       login: {from: stdout, decode: json, select: .login}
 
   - id: cutoff
-    description: Four calendar months ago in UTC, clamping the day to the target month
+    description: Three calendar months ago in UTC, preserving the previous effective cutoff
     action: js.run
     with:
       script: |
         const now = new Date();
-        const target = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 4, 1));
+        const target = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 3, 1));
         const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
         target.setUTCDate(Math.min(now.getUTCDate(), lastDay));
         return target.toISOString().slice(0, 10);

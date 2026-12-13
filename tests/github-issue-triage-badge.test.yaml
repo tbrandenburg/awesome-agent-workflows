@@ -19,7 +19,19 @@ cases:
       steps:
         fetch_issues:
           stdout:
-            matches: 'issues/1[\s\S]*issues/2'
+            matches: '^\s*\[\s*"https://github.com/owner/project/issues/1"\s*,\s*"https://github.com/owner/project/issues/2"\s*\]\s*
+        triage_issues: succeeded
+  - name: no eligible issues skips triage
+    mocks:
+      waiting:
+        stdout: '[]'
+      pending:
+        stdout: '[]'
+    expect:
+      status: succeeded
+      steps:
+        triage_issues: skipped
+
         triage_issues: succeeded
   - name: no eligible issues skips triage
     mocks:
