@@ -66,3 +66,42 @@ steps:
                 json.loads((self.root / (repo + ".json")).read_text(encoding="utf-8")),
                 {"repo": repo, "prompt": prompt, "branch": branch},
             )
+
+    def test_triage_fanout(self):
+        shutil.copyfile(WORKFLOWS / "github-issue-triage-badge.yaml",
+                        self.root / "github-issue-triage-badge.yaml")
+        self.write("github-issue-triage.yaml", """type: graph
+params:
+  - {name: issue_url, type: string, required: true}
+steps:
+  - id: received
+    action: outputs.write
+    with:
+      values:
+        url: ${params.issue_url}
+""")
+        self.write("batch.test.yaml", """dag: github-issue-triage-badge.yaml
+real: [cutoff, fetch_issues, triage_issues]
+mocks:
+  owner:
+    stdout: example
+  waiting:
+    stdout: '[{"url":"https://github.com/owner/project/issues/1"}]'
+  pending:
+    stdout: '[{"url":"https://github.com/owner/project/issues/1"},{"url":"https://github.com/owner/project/issues/2"}]'
+cases:
+  - name: fan out exactly two unique URLs to the actual fixture children
+    params:
+      count: 2
+    expect:
+      status: succeeded
+      steps:
+        triage_issues:
+          stdout:
+            matches: '(?s)"total":\\s*2,\\s*"succeeded":\\s*2,\\s*"failed":\\s*0.*"url":\\s*"https://github.com/owner/project/issues/1".*"url":\\s*"https://github.com/owner/project/issues/2"'
+""")
+        result = subprocess.run(
+            ["dagu", "test", str(self.root / "batch.test.yaml")],
+            cwd=self.root, env=self.env, capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
