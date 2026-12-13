@@ -30,7 +30,7 @@ steps:
     env:
       - MODELS_JSON: ${select.output.models}
     run: |
-      printf '%s\\n' "$MODELS_JSON" > result
+      printf '%s\\n' "$MODELS_JSON" > "__RESULT__"
 """
 
 FAKE = """#!/usr/bin/env python3
@@ -64,7 +64,7 @@ class ModelTierTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             shutil.copyfile(WORKFLOW, root / WORKFLOW.name)
-            (root / "wrapper.yml").write_text(WRAPPER)
+            (root / "wrapper.yml").write_text(WRAPPER.replace("__RESULT__", str(root / "result")))
             mock = root / "opencode"
             mock.write_text(FAKE)
             mock.chmod(0o755)
@@ -126,6 +126,7 @@ class ModelTierTests(unittest.TestCase):
         self.assertNotEqual(code, 0, logs)
         self.assertIsNone(selected)
         self.assertEqual(probes, [], logs)
+        self.assertIn("No usable model selected", logs)
 
 
 if __name__ == "__main__":
