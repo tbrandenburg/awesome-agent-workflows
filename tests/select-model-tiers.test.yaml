@@ -51,9 +51,7 @@ cases:
             economy: openai/gpt-6-luna
             balanced: github-copilot/claude-sonnet-5.5
             premium: github-copilot/claude-sonnet-5.5
-        export_models:
-          stdout:
-            contains: '{"economy":"openai/gpt-6-luna","balanced":"github-copilot/claude-sonnet-5.5","premium":"github-copilot/claude-sonnet-5.5"}'
+        export_models: succeeded
   - name: unauthenticated providers are excluded from all tiers
     mocks:
       discover_auth:

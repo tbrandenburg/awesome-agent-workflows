@@ -33,6 +33,10 @@ class ModelTierTests(unittest.TestCase):
             # Only the test copy changes; the production workflow still invokes OpenCode.
             fake = root / "fake_opencode.py"
             shutil.copyfile(FIXTURES / fake.name, fake)
+            # Fail closed if the workflow's command layout changes.
+            self.assertEqual(source.count("command: opencode"), 3)
+            for args in ("args: [auth,", "args: [models,", "args:\n        - run"):
+                self.assertEqual(source.count(args), 1, args)
             source = source.replace(
                 "command: opencode", "command: " + json.dumps(sys.executable)
             ).replace(
