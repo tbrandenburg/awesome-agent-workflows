@@ -10,11 +10,11 @@ mocks:
       openai/gpt-6-luna
       openai/gpt-6.2-sol
   economy:
-    stdout: '{"status":"succeeded","outputs":{"SELECTED_MODEL":"openai/gpt-6-luna"}}'
+    outputs: {model: openai/gpt-6-luna}
   balanced:
-    stdout: '{"status":"succeeded","outputs":{"SELECTED_MODEL":"github-copilot/claude-sonnet-5.5"}}'
+    outputs: {model: github-copilot/claude-sonnet-5.5}
   premium:
-    stdout: '{"status":"succeeded","outputs":{"SELECTED_MODEL":"github-copilot/claude-sonnet-5.5"}}'
+    outputs: {model: github-copilot/claude-sonnet-5.5}
 cases:
   - name: unavailable model is omitted without reordering eligible candidates
     mocks:
@@ -59,9 +59,9 @@ cases:
       discover_auth:
         stdout: '[{"id":"openai","connections":[{"type":"env"}]}]'
       balanced:
-        stdout: '{"status":"succeeded","outputs":{"SELECTED_MODEL":"openai/gpt-6.2-sol"}}'
+        outputs: {model: openai/gpt-6.2-sol}
       premium:
-        stdout: '{"status":"succeeded","outputs":{"SELECTED_MODEL":"openai/gpt-6.2-sol"}}'
+        outputs: {model: openai/gpt-6.2-sol}
     expect:
       status: succeeded
       steps:
