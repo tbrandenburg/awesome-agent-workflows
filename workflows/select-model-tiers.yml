@@ -4,9 +4,9 @@ timeout_sec: 1800
 
 # Ordered preferences. Each tier may contain up to 10 comma-separated models.
 consts:
-  economy: github-copilot/claude-haiku-5.5,openai/gpt-6-luna,openrouter/anthropic/claude-haiku-5.5
-  balanced: github-copilot/claude-sonnet-5.5,openai/gpt-6.2-sol,openrouter/anthropic/claude-sonnet-5.5
-  premium: github-copilot/claude-sonnet-5.5,openai/gpt-6.2-sol,openrouter/anthropic/claude-sonnet-5.5
+  - economy: 'github-copilot/claude-haiku-5.5,openai/gpt-6-luna,openrouter/anthropic/claude-haiku-5.5'
+  - balanced: 'github-copilot/claude-sonnet-5.5,openai/gpt-6.2-sol,openrouter/anthropic/claude-sonnet-5.5'
+  - premium: 'github-copilot/claude-sonnet-5.5,openai/gpt-6.2-sol,openrouter/anthropic/claude-sonnet-5.5'
 
 steps:
   - id: discover_auth
