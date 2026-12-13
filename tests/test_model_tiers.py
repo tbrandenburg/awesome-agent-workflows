@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -27,10 +28,10 @@ steps:
       models: {from: stdout, decode: json, select: .outputs.MODEL_TIERS_JSON}
   - id: verify
     depends: [select]
-    env:
-      - MODELS_JSON: ${select.output.models}
-    run: |
-      printf '%s\\n' "$MODELS_JSON" > "__RESULT__"
+    action: file.write
+    with:
+      path: __RESULT__
+      content: ${select.output.models}
 """
 
 FAKE = """#!/usr/bin/env python3
@@ -58,16 +59,56 @@ else:
 """
 
 
+# Windows needs a native executable for exec (not a POSIX shebang script).
+# This test-only launcher forwards arguments and streams to the same Python fake.
+WINDOWS_LAUNCHER = """package main
+
+import (
+    "os"
+    "os/exec"
+    "path/filepath"
+)
+
+func main() {
+    exe, err := os.Executable()
+    if err != nil { panic(err) }
+    args := append([]string{filepath.Join(filepath.Dir(exe), "opencode.py")}, os.Args[1:]...)
+    cmd := exec.Command(__PYTHON__, args...)
+    cmd.Stdout, cmd.Stderr, cmd.Stdin = os.Stdout, os.Stderr, os.Stdin
+    if err := cmd.Run(); err != nil {
+        if e, ok := err.(*exec.ExitError); ok { os.Exit(e.ExitCode()) }
+        panic(err)
+    }
+}
+"""
+
+
 @unittest.skipUnless(shutil.which("dagu"), "Dagu is required for workflow integration tests")
 class ModelTierTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if os.name == "nt":
+            directory = tempfile.TemporaryDirectory()
+            cls.addClassCleanup(directory.cleanup)
+            root = Path(directory.name)
+            source = root / "launcher.go"
+            source.write_text(WINDOWS_LAUNCHER.replace("__PYTHON__", json.dumps(sys.executable)))
+            cls.launcher = root / "opencode.exe"
+            subprocess.run(["go", "build", "-o", str(cls.launcher), str(source)],
+                           check=True, timeout=120, env=dict(os.environ, GOTOOLCHAIN="local"))
+
     def run_selector(self, *, auth=None, catalog=None, responses=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             shutil.copyfile(WORKFLOW, root / WORKFLOW.name)
-            (root / "wrapper.yml").write_text(WRAPPER.replace("__RESULT__", str(root / "result")))
-            mock = root / "opencode"
-            mock.write_text(FAKE)
-            mock.chmod(0o755)
+            (root / "wrapper.yml").write_text(WRAPPER.replace("__RESULT__", json.dumps(str(root / "result"))))
+            if os.name == "nt":
+                shutil.copyfile(self.launcher, root / "opencode.exe")
+                (root / "opencode.py").write_text(FAKE)
+            else:
+                mock = root / "opencode"
+                mock.write_text(FAKE)
+                mock.chmod(0o755)
             calls = root / "calls"
             result = root / "result"
             env = dict(os.environ, DAGU_HOME=str(root / "dagu-home"),
@@ -117,6 +158,20 @@ class ModelTierTests(unittest.TestCase):
     def test_unexpected_error_is_fatal(self):
         code, selected, probes, logs = self.run_selector(
             responses={ECONOMY: [1, "", "network connection reset"]})
+        self.assertNotEqual(code, 0, logs)
+        self.assertIsNone(selected)
+        self.assertEqual(probes, [ECONOMY], logs)
+
+    def test_nonzero_readiness_is_not_success(self):
+        code, selected, probes, logs = self.run_selector(
+            responses={ECONOMY: [1, "MODEL_READY", "network connection reset"]})
+        self.assertNotEqual(code, 0, logs)
+        self.assertIsNone(selected)
+        self.assertEqual(probes, [ECONOMY], logs)
+
+    def test_timeout_exit_is_fatal(self):
+        code, selected, probes, logs = self.run_selector(
+            responses={ECONOMY: [124, "", "authentication error"]})
         self.assertNotEqual(code, 0, logs)
         self.assertIsNone(selected)
         self.assertEqual(probes, [ECONOMY], logs)
