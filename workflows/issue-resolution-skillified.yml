@@ -255,20 +255,33 @@ steps:
         Do not edit the implementation, commit, push, create a PR or merge.
 
         ## Output
-        Write ${params.state_dir}/plan.md; its first line MUST start with `# Plan`. Include root cause or requirements,
+        Write ${params.state_dir}/plan.md.
+        - First line MUST start with `# Plan`.
+        Include root cause or requirements,
         tasks suitable for a junior fixer, regression tests, Definition of Done,
         automated commands and real-system E2E setup, actions, expected results
         and cleanup. Reports will be published to GitHub: exclude secrets,
         credentials, private host details and unrelated data.
 
+  # publish_* steps: verify the report file and heading, then post it as a comment.
   - id: publish_plan
     depends: [plan]
     retry_policy: { limit: 3, interval_sec: 15 }
     run: |
       set -eu
       test -s "$STATE/plan.md"
-      case "$(head -n1 "$STATE/plan.md")" in "# Plan"*) ;; *) echo "plan.md must start with '# Plan'" >&2; exit 1 ;; esac
-      test -z "$(git status --porcelain)" || { echo "plan stage modified the worktree" >&2; git status --short >&2; exit 1; }
+      case "$(head -n1 "$STATE/plan.md")" in
+        "# Plan"*) ;;
+        *)
+          echo "plan.md must start with '# Plan'" >&2
+          exit 1
+          ;;
+      esac
+      if test -n "$(git status --porcelain)"; then
+        echo "plan stage modified the worktree" >&2
+        git status --short >&2
+        exit 1
+      fi
       {
         printf '<!-- issue-resolution:plan -->\n\nRun branch: %s\n\n' "$BRANCH"
         cat "$STATE/plan.md"
@@ -306,8 +319,9 @@ steps:
 
         ## Output
         Record actual results, deviations and blockers in
-        ${params.state_dir}/implementation.md; its first line MUST start with
-        `# Implementation`. Exclude secrets, credentials,
+        ${params.state_dir}/implementation.md.
+        - First line MUST start with `# Implementation`.
+        Exclude secrets, credentials,
         private host details and unrelated data from the published report.
         Fail if implementation is blocked.
 
@@ -318,7 +332,13 @@ steps:
       test "$(git branch --show-current)" = "$BRANCH"
       test -s "$STATE/plan.md"
       test -s "$STATE/implementation.md"
-      case "$(head -n1 "$STATE/implementation.md")" in "# Implementation"*) ;; *) echo "implementation.md must start with '# Implementation'" >&2; exit 1 ;; esac
+      case "$(head -n1 "$STATE/implementation.md")" in
+        "# Implementation"*) ;;
+        *)
+          echo "implementation.md must start with '# Implementation'" >&2
+          exit 1
+          ;;
+      esac
       git diff --quiet || { echo "Unstaged changes remain after implement" >&2; git status --short >&2; exit 1; }
       if git diff --cached --quiet; then
         echo "No staged implementation" >&2
@@ -337,7 +357,13 @@ steps:
     run: |
       set -eu
       test -s "$STATE/implementation.md"
-      case "$(head -n1 "$STATE/implementation.md")" in "# Implementation"*) ;; *) echo "implementation.md must start with '# Implementation'" >&2; exit 1 ;; esac
+      case "$(head -n1 "$STATE/implementation.md")" in
+        "# Implementation"*) ;;
+        *)
+          echo "implementation.md must start with '# Implementation'" >&2
+          exit 1
+          ;;
+      esac
       {
         printf '<!-- issue-resolution:implementation -->\n\nRun branch: %s\n\n' "$BRANCH"
         cat "$STATE/implementation.md"
@@ -372,8 +398,9 @@ steps:
 
         ## Output
         Record commands, exit codes, actual outcomes and each acceptance
-        criterion in ${params.state_dir}/validation.md; its first line MUST start
-        with `# Validation`. Exclude secrets,
+        criterion in ${params.state_dir}/validation.md.
+        - First line MUST start with `# Validation`.
+        Exclude secrets,
         credentials, private host details and unrelated data.
         Only if all criteria pass, write the exact current git HEAD to
         ${params.state_dir}/validated.sha. Do not modify the implementation,
@@ -385,8 +412,18 @@ steps:
     run: |
       set -eu
       test -s "$STATE/validation.md"
-      case "$(head -n1 "$STATE/validation.md")" in "# Validation"*) ;; *) echo "validation.md must start with '# Validation'" >&2; exit 1 ;; esac
-      test -z "$(git status --porcelain)" || { echo "validate stage modified the worktree" >&2; git status --short >&2; exit 1; }
+      case "$(head -n1 "$STATE/validation.md")" in
+        "# Validation"*) ;;
+        *)
+          echo "validation.md must start with '# Validation'" >&2
+          exit 1
+          ;;
+      esac
+      if test -n "$(git status --porcelain)"; then
+        echo "validate stage modified the worktree" >&2
+        git status --short >&2
+        exit 1
+      fi
       test "$(cat "$STATE/validated.sha")" = "$(git rev-parse HEAD)"
       {
         printf '<!-- issue-resolution:validation -->\n\nRun branch: %s\nValidated HEAD: %s\n\n' "$BRANCH" "$(git rev-parse HEAD)"
@@ -483,7 +520,9 @@ steps:
         Never stage downloaded skills, disclose secrets or modify the gate.
         ## Output
         Record findings, severity, code references, blocking status, validation
-        and CI evidence in ${params.state_dir}/review.md; its first line MUST start with `# Review`. Exclude secrets,
+        and CI evidence in ${params.state_dir}/review.md.
+        - First line MUST start with `# Review`.
+        Exclude secrets,
         credentials, private host details and unrelated data.
         When no blockers remain, write the exact reviewed and validated HEAD to
         both ${params.state_dir}/reviewed.sha and ${params.state_dir}/validated.sha.
@@ -517,7 +556,13 @@ steps:
     run: |
       set -eu
       test -s "$STATE/review.md"
-      case "$(head -n1 "$STATE/review.md")" in "# Review"*) ;; *) echo "review.md must start with '# Review'" >&2; exit 1 ;; esac
+      case "$(head -n1 "$STATE/review.md")" in
+        "# Review"*) ;;
+        *)
+          echo "review.md must start with '# Review'" >&2
+          exit 1
+          ;;
+      esac
       test "$(cat "$STATE/reviewed.sha")" = "$(git rev-parse HEAD)"
       test "$(cat "$STATE/validated.sha")" = "$(git rev-parse HEAD)"
       {

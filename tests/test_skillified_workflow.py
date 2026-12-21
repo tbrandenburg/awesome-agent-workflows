@@ -73,7 +73,7 @@ class SkillifiedTests(unittest.TestCase):
 
     def test_plan_and_validation_require_clean_worktree(self):
         for name in ("publish_plan", "publish_validation"):
-            self.assertIn('test -z "$(git status --porcelain)"', self.step(name), name)
+            self.assertIn('test -n "$(git status --porcelain)"', self.step(name), name)
 
     def test_heading_case_and_clean_check_in_real_shell(self):
         with tempfile.TemporaryDirectory() as tmp:
