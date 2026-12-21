@@ -107,7 +107,7 @@ class SkillifiedTests(unittest.TestCase):
                 git("add", n)
                 git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", n)
             first, head = git("rev-parse", "HEAD~1"), git("rev-parse", "HEAD")
-            side = git("commit-tree", "-m", "x", "HEAD^{tree}")
+            side = git("-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", "-m", "x", "HEAD^{tree}")
 
             def run(reviewed, result, ci_head):
                 (state / "reviewed.sha").write_text(reviewed + "\n")
