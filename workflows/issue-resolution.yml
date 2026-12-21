@@ -50,7 +50,6 @@ params:
   - name: project_dir
     type: string
     default: .
-# Dagu 2.25.1 startup expands bare parameter env vars here, not scoped references.
 working_dir: $project_dir
 
 retry_policy:
