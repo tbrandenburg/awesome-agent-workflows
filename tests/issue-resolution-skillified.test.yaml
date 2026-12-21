@@ -1,0 +1,36 @@
+dag: ../workflows/issue-resolution-skillified.yml
+mocks:
+  select_models:
+    stdout: '{"outputValues":{"economy":"model/e","balanced":"model/b","premium":"model/p"}}'
+  prepare:
+    outputs: {branch: agent/issue-1-x, base: main, base_commit: abc}
+  worktree:
+    outputs: {path: /tmp/wt, branch: agent/issue-1-x, branch_created: "true", commit: abc, worktree_created: "true"}
+  exclude_skills: {}
+  resolve: {}
+  verify_cleanup: {}
+  cleanup_worktree:
+    outputs: {branch: agent/issue-1-x, branch_deleted: "true", path: /tmp/wt, worktree_removed: "true"}
+  handler_on.failure: {}
+  cleanup: {}
+cases:
+  - name: tiers map to stages and skills are declarative
+    params:
+      repo: owner/project
+      issue_id: "1"
+    expect:
+      status: succeeded
+      steps:
+        exclude_skills:
+          called_with:
+            with:
+              content: "/.agents/skills/\n/.agents/.dagu-skill-*\n"
+        resolve:
+          called_with:
+            with:
+              params:
+                plan_model: model/b
+                implement_model: model/e
+                validate_model: model/b
+                ci_model: model/b
+                review_model: model/p

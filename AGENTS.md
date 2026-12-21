@@ -152,3 +152,7 @@ checks every `.yml` and `.yaml` workflow in `/workflows` using Dagu, continues
 checking the remaining files after an error, and returns a
 nonzero status if a workflow fails. Fix or explicitly report failures before
 claiming completion; never skip a workflow or suppress errors to pass the gate.
+
+## Lessons Learned
+
+- 2026-12-21: Pitfall: A mocked `dagu test` and a subagent claim hid that `file.write` fails on an existing file; only the live run caught it. Prevention rule/countermeasure: Run one live playground smoke test before declaring a new action usage correct; check the action's docs for overwrite defaults.
