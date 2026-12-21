@@ -1,3 +1,14 @@
+# Data channels (see README "Data flow"):
+# 1. Dagu outputs/params: control values only (MODELS, branch, base, base_commit,
+#    worktree path, PR_URL), produced by native/exec steps, never by agents.
+# 2. Evidence files in the per-run evidence/ dir (outside the repo, never
+#    committed): agent deliverables plan/implementation/validation/review/
+#    ci-repair.md plus the issue.json snapshot. An agent's chat reply is never
+#    data because it can contain narration.
+# 3. Verified facts: validated.sha/reviewed.sha compared with git HEAD, and PR
+#    head/branch/base/state re-checked via gh. Gates never trust report text.
+# Also: ci-state.json/repair-blocked.md (pr-gate handshake), pr-url (failure
+# handler breadcrumb), result.json/outcome.json.
 description: Resolve a GitHub issue with pinned PIV skills and model tiers
 type: graph
 
@@ -244,7 +255,7 @@ steps:
         Do not edit the implementation, commit, push, create a PR or merge.
 
         ## Output
-        Write ${params.state_dir}/plan.md with root cause or requirements,
+        Write ${params.state_dir}/plan.md; its first line MUST start with `# Plan`. Include root cause or requirements,
         tasks suitable for a junior fixer, regression tests, Definition of Done,
         automated commands and real-system E2E setup, actions, expected results
         and cleanup. Reports will be published to GitHub: exclude secrets,
@@ -256,6 +267,8 @@ steps:
     run: |
       set -eu
       test -s "$STATE/plan.md"
+      case "$(head -n1 "$STATE/plan.md")" in "# Plan"*) ;; *) echo "plan.md must start with '# Plan'" >&2; exit 1 ;; esac
+      test -z "$(git status --porcelain)" || { echo "plan stage modified the worktree" >&2; git status --short >&2; exit 1; }
       {
         printf '<!-- issue-resolution:plan -->\n\nRun branch: %s\n\n' "$BRANCH"
         cat "$STATE/plan.md"
@@ -293,7 +306,8 @@ steps:
 
         ## Output
         Record actual results, deviations and blockers in
-        ${params.state_dir}/implementation.md. Exclude secrets, credentials,
+        ${params.state_dir}/implementation.md; its first line MUST start with
+        `# Implementation`. Exclude secrets, credentials,
         private host details and unrelated data from the published report.
         Fail if implementation is blocked.
 
@@ -304,6 +318,7 @@ steps:
       test "$(git branch --show-current)" = "$BRANCH"
       test -s "$STATE/plan.md"
       test -s "$STATE/implementation.md"
+      case "$(head -n1 "$STATE/implementation.md")" in "# Implementation"*) ;; *) echo "implementation.md must start with '# Implementation'" >&2; exit 1 ;; esac
       git diff --quiet || { echo "Unstaged changes remain after implement" >&2; git status --short >&2; exit 1; }
       if git diff --cached --quiet; then
         echo "No staged implementation" >&2
@@ -322,6 +337,7 @@ steps:
     run: |
       set -eu
       test -s "$STATE/implementation.md"
+      case "$(head -n1 "$STATE/implementation.md")" in "# Implementation"*) ;; *) echo "implementation.md must start with '# Implementation'" >&2; exit 1 ;; esac
       {
         printf '<!-- issue-resolution:implementation -->\n\nRun branch: %s\n\n' "$BRANCH"
         cat "$STATE/implementation.md"
@@ -356,7 +372,8 @@ steps:
 
         ## Output
         Record commands, exit codes, actual outcomes and each acceptance
-        criterion in ${params.state_dir}/validation.md. Exclude secrets,
+        criterion in ${params.state_dir}/validation.md; its first line MUST start
+        with `# Validation`. Exclude secrets,
         credentials, private host details and unrelated data.
         Only if all criteria pass, write the exact current git HEAD to
         ${params.state_dir}/validated.sha. Do not modify the implementation,
@@ -368,6 +385,8 @@ steps:
     run: |
       set -eu
       test -s "$STATE/validation.md"
+      case "$(head -n1 "$STATE/validation.md")" in "# Validation"*) ;; *) echo "validation.md must start with '# Validation'" >&2; exit 1 ;; esac
+      test -z "$(git status --porcelain)" || { echo "validate stage modified the worktree" >&2; git status --short >&2; exit 1; }
       test "$(cat "$STATE/validated.sha")" = "$(git rev-parse HEAD)"
       {
         printf '<!-- issue-resolution:validation -->\n\nRun branch: %s\nValidated HEAD: %s\n\n' "$BRANCH" "$(git rev-parse HEAD)"
@@ -387,7 +406,7 @@ steps:
       git push -u origin "$BRANCH" >&2 || { sleep 15; git push -u origin "$BRANCH" >&2; }
       printf 'Closes #%s\n\nImplemented using the PIV workflow; independent local validation completed.\n' "$ISSUE_ID" > "$STATE/pr-body.md"
       gh pr create --repo "$REPO" --base "$BASE" --head "$BRANCH" \
-        --title "Resolve issue #$ISSUE_ID" --body-file "$STATE/pr-body.md" | tee "$STATE/pr-url"
+        --title "Resolve issue #$ISSUE_ID" --body-file "$STATE/pr-body.md" | tee "$STATE/pr-url" # breadcrumb: only the root failure handler reads it
     output: PR_URL
 
   # pr-gate (below) waits for CI and repairs failures; repeat until it reports ready.
@@ -449,7 +468,7 @@ steps:
         Review and repair the PR against the original issue.
 
         ## Inputs
-        Read ${params.state_dir}/pr-url, the original issue, plan,
+        Read PR ${PR_URL}, the original issue, plan,
         acceptance evidence, actual diff, live checks and comments.
 
         ## Instructions
@@ -464,7 +483,7 @@ steps:
         Never stage downloaded skills, disclose secrets or modify the gate.
         ## Output
         Record findings, severity, code references, blocking status, validation
-        and CI evidence in ${params.state_dir}/review.md. Exclude secrets,
+        and CI evidence in ${params.state_dir}/review.md; its first line MUST start with `# Review`. Exclude secrets,
         credentials, private host details and unrelated data.
         When no blockers remain, write the exact reviewed and validated HEAD to
         both ${params.state_dir}/reviewed.sha and ${params.state_dir}/validated.sha.
@@ -477,7 +496,7 @@ steps:
       interval_sec: 5
 
   - id: ci_final
-    depends: [review_and_repair]
+    depends: [publish, review_and_repair]
     timeout_sec: 7800
     action: dag.run
     with:
@@ -493,24 +512,25 @@ steps:
         allow_repair: "false"
 
   - id: publish_review
-    depends: [ci_final]
+    depends: [publish, ci_final]
     retry_policy: { limit: 3, interval_sec: 15 }
     run: |
       set -eu
       test -s "$STATE/review.md"
+      case "$(head -n1 "$STATE/review.md")" in "# Review"*) ;; *) echo "review.md must start with '# Review'" >&2; exit 1 ;; esac
       test "$(cat "$STATE/reviewed.sha")" = "$(git rev-parse HEAD)"
       test "$(cat "$STATE/validated.sha")" = "$(git rev-parse HEAD)"
       {
         printf '<!-- issue-resolution:review -->\n\nRun branch: %s\nCurrent HEAD: %s\n\n' "$BRANCH" "$(git rev-parse HEAD)"
         cat "$STATE/review.md"
       } > "$STATE/review-comment.md"
-      gh pr comment "$(cat "$STATE/pr-url")" --body-file "$STATE/review-comment.md"
+      gh pr comment "$PR_URL" --body-file "$STATE/review-comment.md"
 
   - id: finish
-    depends: [publish_review]
+    depends: [publish, publish_review]
     run: |
       set -eu
-      PR="$(cat "$STATE/pr-url")"
+      PR="$PR_URL"
       HEAD_SHA="$(git rev-parse HEAD)"
       test -s "$STATE/review.md"
       test "$(cat "$STATE/reviewed.sha")" = "$HEAD_SHA"
@@ -678,7 +698,7 @@ steps:
         Fix actionable CI failures or merge conflicts.
 
         ## Inputs
-        Read ${params.state_dir}/ci-state.json, pr-url, the plan and live PR.
+        Read ${params.state_dir}/ci-state.json, PR ${params.pr}, the plan and live PR.
         If the gate does not say repair, stop without changing code.
         Never modify the gate, its observations or review/validation attestations.
 

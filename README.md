@@ -62,6 +62,20 @@ CI and review markers and a new `<!-- issue-resolution:validation -->` marker.
 Each comment identifies its run branch; validation and review comments include
 the corresponding HEAD. Reports must exclude secrets and private host details.
 
+Data flow: (1) Dagu outputs and params carry control values only (models,
+branch, base, base commit, worktree path, `PR_URL`), produced by native or exec
+steps, never by agents. (2) Agent deliverables are files in the per-run
+`evidence/` directory, outside the worktree and never committed: `plan.md`,
+`implementation.md`, `validation.md`, `review.md`, `ci-repair.md`, plus the
+`issue.json` input snapshot. Each report must start with its heading
+(`# Plan`, ...) and the plan and validate stages must leave the worktree clean.
+An agent's chat reply is never used as data because it can contain narration.
+(3) Verified facts: `validated.sha`/`reviewed.sha` are compared with git `HEAD`
+and PR head, branch, base and merge state are re-checked via `gh`; gates never
+trust report text. Handshake files are `ci-state.json`/`repair-blocked.md`
+(`pr-gate`), `pr-url` (breadcrumb for the failure handler) and
+`result.json`/`outcome.json`.
+
 ```sh
 make run WORKFLOW=workflows/issue-resolution-skillified.yml DAGU_FLAGS='--params "repo=owner/name issue_id=42"'
 ```
