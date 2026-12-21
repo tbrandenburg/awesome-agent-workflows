@@ -1,8 +1,11 @@
 """Static and git-level checks for the skillified workflow's native skill handling."""
 
+import json
+import os
 import re
 import subprocess
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -50,12 +53,126 @@ class SkillifiedTests(unittest.TestCase):
         self.assertIn('tee "$STATE/pr-url"', self.step("publish"))
 
     def test_pr_url_consumers_depend_on_publish(self):
-        for name in ("ci", "ci_final", "publish_review", "finish"):
+        for name in ("ci", "publish_review", "finish"):
             self.assertRegex(self.step(name), r"depends: \[[^\]]*\bpublish\b[^\]]*\]", name)
         self.assertIn("$PR_URL", self.step("publish_review"))
         self.assertIn("$PR_URL", self.step("finish"))
-        self.assertIn("${PR_URL}", self.step("review_and_repair"))
+        self.assertNotIn("PR_URL", self.step("review_and_repair"))
+        self.assertNotIn("pr-url", self.step("review_and_repair"))
         self.assertIn("${params.pr}", text.split("id: repair\n", 1)[1])
+
+    def test_stage_order_reviews_before_publish(self):
+        chain = ["plan", "publish_plan", "implement", "checkpoint", "publish_implementation",
+                 "validate", "publish_validation", "review_and_repair", "publish", "ci",
+                 "publish_ci", "publish_review", "finish"]
+        for prev, name in zip(chain, chain[1:]):
+            self.assertRegex(self.step(name), rf"depends: \[[^\]]*\b{prev}\b[^\]]*\]", name)
+        self.assertLess(text.index("id: review_and_repair"), text.index("id: publish\n"))
+        self.assertNotIn("ci_final", text)
+
+    def test_review_is_local_and_publish_requires_review(self):
+        review = self.step("review_and_repair")
+        self.assertIn("git diff origin/${BASE}...HEAD", review)
+        self.assertIn("never push", review)
+        publish = self.step("publish")
+        self.assertIn('test "$(cat "$STATE/reviewed.sha")" = "$(git rev-parse HEAD)"', publish)
+        self.assertIn('test "$(cat "$STATE/validated.sha")" = "$(git rev-parse HEAD)"', publish)
+        self.assertLess(publish.index("reviewed.sha"), publish.index("git push"))
+
+    def test_review_comment_needs_ancestor_not_head(self):
+        block = self.step("publish_review")
+        self.assertIn('git merge-base --is-ancestor "$(cat "$STATE/reviewed.sha")" HEAD', block)
+        self.assertNotIn('reviewed.sha")" = "$(git rev-parse HEAD)"', block)
+
+    def test_finish_needs_ancestor_and_ready_gate_on_head(self):
+        block = self.step("finish")
+        self.assertIn('git merge-base --is-ancestor "$(cat "$STATE/reviewed.sha")" "$HEAD_SHA"', block)
+        self.assertIn('jq -r .result "$STATE/ci-state.json")" = ready', block)
+        self.assertIn('jq -r .head "$STATE/ci-state.json")" = "$HEAD_SHA"', block)
+        self.assertNotIn('reviewed.sha")" = "$HEAD_SHA"', block)
+        self.assertNotIn("validated.sha", block)
+
+    def test_finish_gate_in_real_shell(self):
+        block = self.step("finish")
+        start = block.index('git merge-base --is-ancestor')
+        end = block.index('test "$(git branch')
+        guard = "set -eu\nHEAD_SHA=\"$(git rev-parse HEAD)\"\n" + textwrap.dedent(block[start:end])
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, state = Path(tmp) / "r", Path(tmp) / "s"
+            repo.mkdir(); state.mkdir()
+            git = lambda *a: subprocess.check_output(["git", "-C", str(repo), *a], text=True).strip()
+            git("init", "-q")
+            for n in ("a", "b"):
+                (repo / n).write_text(n)
+                git("add", n)
+                git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", n)
+            first, head = git("rev-parse", "HEAD~1"), git("rev-parse", "HEAD")
+            side = git("commit-tree", "-m", "x", "HEAD^{tree}")
+
+            def run(reviewed, result, ci_head):
+                (state / "reviewed.sha").write_text(reviewed + "\n")
+                (state / "ci-state.json").write_text(json.dumps({"result": result, "head": ci_head}))
+                return subprocess.run(["sh", "-c", guard], cwd=repo, env={**os.environ, "STATE": str(state)},
+                                      capture_output=True).returncode
+            self.assertEqual(run(first, "ready", head), 0)
+            self.assertEqual(run(head, "ready", head), 0)
+            self.assertNotEqual(run(first, "ready", first), 0)
+            self.assertNotEqual(run(first, "repair", head), 0)
+            self.assertNotEqual(run(side, "ready", head), 0)
+
+    def test_ci_loop_allows_three_rechecked_repairs(self):
+        block = self.step("ci")
+        self.assertIn("limit: 4", block)
+        self.assertIn("on_limit: fail", block)
+        self.assertIn("round: ${context.step.repeat_index}", block)
+        self.assertNotIn("allow_repair", text)
+        self.assertIn("on_limit: fail", self.step("review_and_repair"))
+
+    def repo_with_head(self, tmp):
+        repo, state = Path(tmp) / "r", Path(tmp) / "s"
+        repo.mkdir(); state.mkdir()
+        git = lambda *a: subprocess.check_output(["git", "-C", str(repo), *a], text=True).strip()
+        git("init", "-q", "-b", "feat")
+        (repo / "a").write_text("a")
+        git("add", "a")
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "a")
+        return repo, state, git("rev-parse", "HEAD")
+
+    def test_publish_guard_in_real_shell(self):
+        block = self.step("publish")
+        guard = textwrap.dedent(block[block.index("set -eu"):block.index("gh issue view")])
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, state, head = self.repo_with_head(tmp)
+            run = lambda: subprocess.run(["sh", "-c", guard], cwd=repo, capture_output=True,
+                                         env={**os.environ, "STATE": str(state), "BRANCH": "feat"}).returncode
+            for name in ("reviewed.sha", "validated.sha"):
+                (state / name).write_text(head + "\n")
+            self.assertEqual(run(), 0)
+            (state / "repair-blocked.md").write_text("blocked")
+            self.assertNotEqual(run(), 0)
+            (state / "repair-blocked.md").unlink()
+            (repo / "dirty").write_text("x")
+            self.assertNotEqual(run(), 0)
+            (repo / "dirty").unlink()
+            for name in ("reviewed.sha", "validated.sha"):
+                (state / name).write_text("0" * 40 + "\n")
+                self.assertNotEqual(run(), 0)
+                (state / name).write_text(head + "\n")
+            self.assertEqual(run(), 0)
+
+    def test_review_repeat_condition_in_real_shell(self):
+        condition = re.search(r"condition: '(.*)'", self.step("review_and_repair")).group(1)
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, state, head = self.repo_with_head(tmp)
+            run = lambda: subprocess.run(["sh", "-c", condition], cwd=repo, capture_output=True,
+                                         env={**os.environ, "STATE": str(state)}).returncode
+            self.assertNotEqual(run(), 0)
+            (state / "reviewed.sha").write_text(head + "\n")
+            self.assertNotEqual(run(), 0)
+            (state / "validated.sha").write_text("0" * 40 + "\n")
+            self.assertNotEqual(run(), 0)
+            (state / "validated.sha").write_text(head + "\n")
+            self.assertEqual(run(), 0)
 
     def test_report_steps_check_heading(self):
         for name, file, heading in (

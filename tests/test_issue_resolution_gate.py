@@ -60,13 +60,13 @@ class GateTests(unittest.TestCase):
         self.fail(f"Unexpected command: {args}")
 
     @contextlib.contextmanager
-    def mocked_execution(self, allow_repair="true"):
+    def mocked_execution(self, round="0"):
         env = {
             "REPO": "owner/project",
             "PR": "https://github.com/owner/project/pull/1",
             "BASE": "main",
             "STATE_DIR": str(self.state),
-            "ALLOW_REPAIR": allow_repair,
+            "ROUND": round,
         }
         with patch.dict(os.environ, env), \
              patch.object(subprocess, "check_output", side_effect=self.cli), \
@@ -76,15 +76,15 @@ class GateTests(unittest.TestCase):
              contextlib.redirect_stderr(io.StringIO()):
             yield
 
-    def execute(self, allow_repair="true"):
-        with self.mocked_execution(allow_repair):
+    def execute(self, round="0"):
+        with self.mocked_execution(round):
             with self.assertRaises(SystemExit) as result:
                 exec(gate, {"__name__": "__main__"})
         report = json.loads((self.state / "ci-state.json").read_text())
         return result.exception.code, report
 
-    def assert_result(self, expected, code=0, allow_repair="true"):
-        actual_code, report = self.execute(allow_repair)
+    def assert_result(self, expected, code=0, round="0"):
+        actual_code, report = self.execute(round)
         self.assertEqual(code, actual_code, report)
         self.assertEqual(expected, report["result"], report)
         return report
@@ -92,7 +92,9 @@ class GateTests(unittest.TestCase):
     def test_native_repeat_is_bounded_and_fail_closed(self):
         ci_step = yaml_text.split("  - id: ci\n", 1)[1].split("  - id: publish_ci\n", 1)[0]
         self.assertIn("on_limit: fail", ci_step)
-        self.assertIn("limit: 3", ci_step)
+        self.assertIn("limit: 4", ci_step)
+        self.assertIn("round: ${context.step.repeat_index}", ci_step)
+        self.assertNotIn("allow_repair", yaml_text)
 
     def test_green_ci(self):
         self.assertEqual("green", self.assert_result("ready")["ci"])
@@ -112,11 +114,16 @@ class GateTests(unittest.TestCase):
         ]
         self.assertEqual("failed", self.assert_result("repair")["ci"])
 
-    def test_failed_checks_without_repair_permission_block(self):
+    def test_repair_allowed_through_round_two_then_blocked(self):
         self.checks = lambda: [
             {"status": "COMPLETED", "conclusion": "FAILURE"}
         ]
-        self.assert_result("blocked", code=1, allow_repair="false")
+        self.assert_result("repair", round="2")
+        report = self.assert_result("blocked", code=1, round="3")
+        self.assertIn("No repair attempts left", report["reason"])
+
+    def test_round_three_can_still_be_ready(self):
+        self.assert_result("ready", round="3")
 
     def test_conflicts_request_repair(self):
         self.mergeable = "CONFLICTING"

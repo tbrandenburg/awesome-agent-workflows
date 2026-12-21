@@ -36,7 +36,7 @@ cases:
                 implement_model: model/e
                 validate_model: model/b
                 ci_model: model/b
-                review_model: model/p
+                review_model: model/b
   - name: outcome is recorded natively without jq or shell
     params:
       repo: owner/project

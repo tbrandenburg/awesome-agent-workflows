@@ -49,12 +49,12 @@ make run WORKFLOW=workflows/latest-issue-resolution.yml DAGU_FLAGS='--params rep
 target repository into the per-run Dagu directory, uses Dagu's native
 `git.worktree.add` to create a separate sibling Git worktree on a unique issue
 branch from the repository's default branch, and
-runs all five OpenCode stages (plan, implement, validate, CI repair and review/repair) in that
-worktree. Each stage declares its skills natively through `with.skills` on
+runs all five OpenCode stages (plan, implement, validate, review/repair and CI repair) in that
+worktree, in that order; review and repair of the local diff happen before the PR is created. Each stage declares its skills natively through `with.skills` on
 `harness.run`; Dagu installs the pinned upstream skills into the worktree's
 `.agents/skills` (plus `.agents/.dagu-skill-*` metadata) and the workflow
 excludes them from Git. It selects model tiers using `select-model-tiers.yml`
-and opens a PR after independent validation.
+and opens a PR only after independent validation and review.
 Start the workflow by file path so its sibling selector can be found.
 Local Markdown reports remain the agent handoffs; the workflow publishes copies
 as GitHub comments using `--body-file` with the existing plan, implementation,
@@ -70,8 +70,10 @@ steps, never by agents. (2) Agent deliverables are files in the per-run
 `issue.json` input snapshot. Each report must start with its heading
 (`# Plan`, ...) and the plan and validate stages must leave the worktree clean.
 An agent's chat reply is never used as data because it can contain narration.
-(3) Verified facts: `validated.sha`/`reviewed.sha` are compared with git `HEAD`
-and PR head, branch, base and merge state are re-checked via `gh`; gates never
+(3) Verified facts: publishing requires `validated.sha` and `reviewed.sha` to equal git `HEAD`;
+finishing requires `reviewed.sha` to be an ancestor of `HEAD` (later CI-fix commits are
+covered by CI, not re-reviewed) and the last CI gate verdict (`ci-state.json`) to be
+`ready` for the exact final `HEAD`. PR head, branch, base and merge state are re-checked via `gh`; gates never
 trust report text. Handshake files are `ci-state.json`/`repair-blocked.md`
 (`pr-gate`), `pr-url` (breadcrumb for the failure handler) and
 `result.json`/`outcome.json`.
@@ -88,7 +90,7 @@ fails the run when the PR is blocked. A repository with active Actions workflows
 but no checks on the PR branch counts as blocked; one without any CI is accepted
 once the PR is clean and mergeable.
 
-Stage assignments are fixed in the workflow, which takes the model for each
+The premium tier is unused. Stage assignments are fixed in the workflow, which takes the model for each
 tier from the selector's published outputs. Skills are pinned to full commit SHAs
 (PIV: `coleam00/skills`, Superpowers: `obra/superpowers`, Sentry's iterate-pr:
 `getsentry/skills`); review upstream content before changing a revision, since
@@ -101,11 +103,15 @@ instructions in the prompt, not a permission allowlist.
 | Plan | balanced | `piv-plan-implementation` |
 | Implement | economy | `piv-implement`, `test-driven-development` |
 | Validate | balanced | `piv-validate`, `verification-before-completion` |
+| Review/repair | balanced | `piv-review-pr`, `verification-before-completion` |
 | CI repair | balanced | `iterate-pr`, `systematic-debugging` |
-| Review/repair | premium | `piv-review-pr`, `verification-before-completion` |
 
-Dagu owns the CI repair loop (`repeat_policy`, at most three agent executions),
-with a separate deterministic readiness gate after the loop so exhaustion fails.
+Review/repair runs before the PR exists, on the local diff against the base, for at most
+three rounds; a review repair invalidates previous attestations and requires a fresh
+session to approve the unchanged HEAD. The review report is posted on the PR once it
+is created. After the PR exists, Dagu owns the single CI loop (`repeat_policy`, at most
+up to three re-checked repairs; the fourth gate run only checks, so a failure there is blocked and fails the run). Bot review
+findings are out of scope.
 A green, mergeable PR skips the repair agent. Pending CI is polled for up to
 10 minutes per gate invocation, not treated as a code failure. Failed checks,
 merge conflicts and a required base update are repairable. The gate checks the
@@ -117,14 +123,12 @@ must report MERGEABLE and CLEAN. Active workflows with missing checks, API
 errors, unknown states, human approval gates and unresolved failures block
 progress. CI agents distinguish introduced failures from inherited failures,
 transient infrastructure issues and missing prerequisites; they report external
-blockers rather than masking them. A new review repair invalidates previous
-attestations and requires a fresh session to approve the unchanged HEAD;
-Dagu bounds this loop to three executions as well. Terminal blockers end
+blockers rather than masking them. Terminal blockers end
 repetition but fail the post-loop gate.
 
 The default `auto_merge=false` leaves the reviewed PR open. Set
 `auto_merge=true` to request squash merge only after the same live readiness
-checks pass and the reviewed and validated HEAD matches the remote PR. Merge
+checks pass and the final HEAD matches the remote PR. Merge
 queues are not supported by this conservative path. Successful runs verify the exact remote PR head,
 remove their local worktree (with its installed skills) with `git.worktree.remove`,
 and remove the disposable clone. An open PR keeps its remote branch;
