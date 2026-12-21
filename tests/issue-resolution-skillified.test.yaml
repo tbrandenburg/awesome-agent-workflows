@@ -13,6 +13,9 @@ mocks:
     outputs: {branch: agent/issue-1-x, branch_deleted: "true", path: /tmp/wt, worktree_removed: "true"}
   handler_on.failure: {}
   cleanup: {}
+  outcome:
+    stdout: '{"head":"h","outcome":"merged","pr":"u"}'
+  record_outcome: {}
 cases:
   - name: tiers map to stages and skills are declarative
     params:
@@ -34,3 +37,19 @@ cases:
                 validate_model: model/b
                 ci_model: model/b
                 review_model: model/p
+  - name: outcome is recorded natively without jq or shell
+    params:
+      repo: owner/project
+      issue_id: "1"
+    expect:
+      status: succeeded
+      steps:
+        cleanup:
+          called_with:
+            with:
+              recursive: true
+              missing_ok: true
+        record_outcome:
+          called_with:
+            with:
+              overwrite: true

@@ -159,14 +159,27 @@ steps:
 
   - id: cleanup
     depends: [cleanup_worktree]
-    env:
-      - RUN_ROOT: ${env.DAG_RUN_WORK_DIR}
-    run: |
-      set -eu
-      rm -rf -- "$RUN_ROOT/repo"
-      jq '{outcome:(if .state == "MERGED" then "merged" else "delivered" end),pr:.url,head:.headRefOid}' \
-        "$RUN_ROOT/evidence/result.json" > "$RUN_ROOT/evidence/outcome.json"
-      cat "$RUN_ROOT/evidence/outcome.json"
+    action: file.delete
+    with:
+      path: ${env.DAG_RUN_WORK_DIR}/repo
+      recursive: true
+      missing_ok: true
+
+  - id: outcome
+    depends: [cleanup]
+    action: jq.filter
+    with:
+      input: ${env.DAG_RUN_WORK_DIR}/evidence/result.json
+      filter: '{outcome:(if .state == "MERGED" then "merged" else "delivered" end),pr:.url,head:.headRefOid}'
+    output: OUTCOME
+
+  - id: record_outcome
+    depends: [outcome]
+    action: file.write
+    with:
+      path: ${env.DAG_RUN_WORK_DIR}/evidence/outcome.json
+      overwrite: true
+      content: ${OUTCOME}
 
 ---
 name: resolve-piv-worktree
@@ -186,8 +199,7 @@ params:
   - { name: ci_model, type: string, required: true }
   - { name: review_model, type: string, required: true }
 
-# Dagu 2.25.1 expands bare parameter environment variables at startup.
-working_dir: $worktree_path
+working_dir: ${params.worktree_path}
 env:
   - STATE: ${params.state_dir}
   - ISSUE_ID: ${params.issue_id}
