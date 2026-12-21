@@ -156,3 +156,4 @@ claiming completion; never skip a workflow or suppress errors to pass the gate.
 ## Lessons Learned
 
 - 2026-12-21: Pitfall: A mocked `dagu test` and a subagent claim hid that `file.write` fails on an existing file; only the live run caught it. Prevention rule/countermeasure: Run one live playground smoke test before declaring a new action usage correct; check the action's docs for overwrite defaults.
+- 2026-12-21: Pitfall: A Python test imported PyYAML, present locally but not on the Windows CI runner, so only CI failed. Prevention rule/countermeasure: Use only the standard library in tests, or declare the dependency in CI before adding an import.
