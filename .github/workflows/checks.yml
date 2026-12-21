@@ -16,13 +16,13 @@ jobs:
         include:
           - os: ubuntu-24.04
             name: Validate
-            archive: dagu_2.28.1_linux_amd64.tar.gz
-            sha256: f7139a4144a5f5c1691f1490096480fca8abc0cf8b45827ac04ab8935a7365de
+            archive: dagu_2.31.1_linux_amd64.tar.gz
+            sha256: 883c77a59b7bf050787b440e1d42ad928cd9dc180b8e64b546c5d8fe33854cfc
             validate: make validate
           - os: windows-2025
             name: Validate (Windows)
-            archive: dagu_2.28.1_windows_amd64.zip
-            sha256: e4ac2444f8c3ef9486d2f2e26fe9e0cf88b20d25ce545180d2a3f98cfe515eb4
+            archive: dagu_2.31.1_windows_amd64.zip
+            sha256: d37cef1b3ce0ec82d57464a42ce6e5fcb0280431977b9686b9a9968714f8bf5b
             validate: python scripts/validate_workflows.py
     defaults:
       run:
@@ -39,7 +39,7 @@ jobs:
           ARCHIVE: ${{ matrix.archive }}
           SHA256: ${{ matrix.sha256 }}
         run: |
-          Invoke-WebRequest -Uri "https://github.com/dagucloud/dagu/releases/download/v2.28.1/$env:ARCHIVE" -OutFile $env:ARCHIVE
+          Invoke-WebRequest -Uri "https://github.com/dagucloud/dagu/releases/download/v2.31.1/$env:ARCHIVE" -OutFile $env:ARCHIVE
           if ((Get-FileHash $env:ARCHIVE -Algorithm SHA256).Hash -ne $env:SHA256) {
             throw 'Dagu archive checksum mismatch'
           }
