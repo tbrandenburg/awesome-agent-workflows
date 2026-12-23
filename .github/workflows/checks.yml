@@ -7,20 +7,22 @@ permissions:
 
 jobs:
   validate:
-    name: ${{ matrix.name }}
+    name: ${{ matrix.task }}${{ matrix.suffix }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-24.04, windows-2025]
+        task: [Validate, Tests]
         include:
           - os: ubuntu-24.04
-            name: Validate
+            suffix: ''
             archive: dagu_2.31.1_linux_amd64.tar.gz
             sha256: 883c77a59b7bf050787b440e1d42ad928cd9dc180b8e64b546c5d8fe33854cfc
             validate: make validate
           - os: windows-2025
-            name: Validate (Windows)
+            suffix: ' (Windows)'
             archive: dagu_2.31.1_windows_amd64.zip
             sha256: d37cef1b3ce0ec82d57464a42ce6e5fcb0280431977b9686b9a9968714f8bf5b
             validate: python scripts/validate_workflows.py
@@ -53,6 +55,7 @@ jobs:
           (Resolve-Path dagu-bin).Path | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Validate all workflows
+        if: matrix.task == 'Validate'
         env:
           DAGU_HOME: ${{ runner.temp }}/dagu-home
         run: |
@@ -62,9 +65,11 @@ jobs:
           exit $LASTEXITCODE
 
       - name: Run workflow tests
+        if: matrix.task == 'Tests'
         env:
           DAGU_HOME: ${{ runner.temp }}/dagu-home
         run: dagu test tests
 
       - name: Run Python tests
+        if: matrix.task == 'Tests'
         run: python -m unittest discover -s tests -v
