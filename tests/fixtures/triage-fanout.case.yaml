@@ -3,6 +3,8 @@ real: [cutoff, fetch_issues, triage_issues]
 mocks:
   owner:
     stdout: example
+  replied:
+    stdout: '{"data":{"search":{"nodes":[]}}}'
   waiting:
     stdout: '[{"url":"https://github.com/owner/project/issues/1"}]'
   pending:
