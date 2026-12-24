@@ -185,3 +185,14 @@ planning and review, 4 hours for implementation, 2 hours for CI repair, and
 15 minutes for PR publication and merging. Failed runs retain unfinished
 worktrees for recovery. The enclosing runner must allow the required runtime;
 the six agent-step limits total 8.5 hours before other steps or retries.
+
+
+## Re-triaging issues awaiting information
+
+Issues labeled `needs-info` are excluded from normal batch triage.
+After providing the requested information, a human removes the
+`needs-info` label to make the issue eligible again. Comments alone
+do not trigger re-triage. Issues awaiting information must not retain
+the `triaged` label.
+
+The existing three-month `needs-info` expiry policy remains in effect.
